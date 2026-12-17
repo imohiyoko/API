@@ -313,6 +313,65 @@ Event を Webhook に出す公開範囲ごとに、次の操作を自動で作�
 - 届かなかった Event は、受け手が `webhooks.deliveries.list` で見つけて `webhooks.deliveries.redeliver` で送り直させるか、いつもの API の一覧で取り直す。配信の記録は既定で30日残す
 - 配信先の保存（`port.WebhookStore`）と待ち行列（`port.DeliveryQueue`）はポートに閉じる。テスト用にインメモリの実装を持つ。複数のプロセスで動かすときは共有の実装を渡す
 
+### 5.4 Stream と Event の購読（M5）
+
+サーバーから送り続ける操作。1回呼んで1回返す操作と同じ定義・同じ共通の層を使い、接続のあいだの確かめ直し・上限・再開をライブラリが持つ（ADR 0009）。
+
+```go
+var watchOrder = define.Stream[WatchOrderIn, OrderStatus]("orders.watch",
+    define.Authz("orders:read", define.Resource("order", "ID")),
+    define.Expose(define.Public, define.REST, define.WebSocket), // REST の Stream は SSE
+).Handle(func(ctx context.Context, in WatchOrderIn, send func(OrderStatus) error) error {
+    // ctx は、接続が切れる・確かめ直しで拒まれると終わる
+})
+
+var userCreated = define.Event[User]("users.created",
+    define.Authz("users:read", define.Resource("user", "ID")),
+    define.Expose(define.Partner, define.WebSocket, define.Webhook),
+)
+
+srv.Publish(ctx, "users.created", orgID, user) // 購読者と Webhook の配信先に送る
+```
+
+#### 接続のはじめと、接続のあいだ
+
+- はじめは、ほかの操作と同じ共通の層（認証 → 主体の確認 → レートリミット → 入力 → 認可）を通す
+- 接続のあいだは、iam の保証値（`session.validity_max_delay`、既定30秒）ごとに、トークンを確かめ直し（イントロスペクションのキャッシュは同じ保証値以内）、`Authz` を判定し直す。トークンの `exp` に達したら、その時点で切る
+- 拒まれたら、理由を付けて閉じる。SSE は `event: error`（本文は REST のエラーと同じ形）を送ってから閉じる。WebSocket は閉じるコード 4401（unauthenticated）・4403（permission_denied）、gRPC は `UNAUTHENTICATED`・`PERMISSION_DENIED`。理由の見せ方は公開範囲の開示のルール（4.1）に従う
+- トークンは `Authorization` ヘッダー（SSE・gRPC の metadata）か、WebSocket のはじめのメッセージ（`{"type": "auth", "token": …}`、既定10秒以内）で受ける。URL のクエリでは受けない。WebSocket では、public の口で `Origin` を `AudienceConfig` の許可の一覧と照らす
+
+#### Event の絞り込み
+
+- 購読した主体の Org の Event だけを送る（Webhook と同じ。5.3）
+- `Authz` にリソースのある Event は、購読した主体のトークンで1件ごとに判定する。結果は保証値以内でキャッシュし、同時に届いた Event は `authz:batch-check` でまとめる。`Anonymous` の Event は判定しない
+- 中身は公開範囲のフィールドの `min` で絞る。接続中はトークンがあるので、Webhook の薄いイベントと違って中身を載せる
+
+#### 上限
+
+- 同時の購読の数：主体ごと（Org を求める公開範囲では Org ごと）。`define.MaxStreams(define.Public, 5)` で決める。超えたら `resource_exhausted`
+- 1つの接続の最長の時間：既定1時間。過ぎたら閉じ（SSE は `event: reconnect`、WebSocket は 4000、gRPC は `UNAVAILABLE`）、受け手は再開で張り直す。張り直すときに認証し直す
+- 送り先の受け取りが遅く、送れない分が上限（既定1000件）を超えたら切る
+- 購読をはじめる回数は、いつものレートリミット（4.4）で数える。生きていることの確認は、SSE は15秒ごとのコメント、WebSocket は ping
+
+#### 再開
+
+- Event には ID を付け、`port.EventLog` に決めた期間（既定5分）残す。SSE は `Last-Event-ID`、WebSocket・gRPC は `resume_after` を渡すと、その後の Event から受け直せる（絞り込みは同じ）
+- 期間を過ぎた ID なら `reset` を送る。受け手はいつもの API で取り直す
+- Stream の再開はハンドラーが決める（入力にカーソルを持たせる）
+- 届けるのは接続のあいだと再開の期間のぶんだけで、それより前は保証しない
+
+#### プロトコルごとの形
+
+| プロトコル | Stream | Event の購読 |
+|---|---|---|
+| REST（SSE） | `GET`、入力は query。`text/event-stream` | `GET /events?types=…`（公開範囲の口ごとに1つ） |
+| WebSocket | 1つの接続で複数の購読（`subscribe`・`unsubscribe` のメッセージ） | 同じ |
+| gRPC | server streaming | server streaming（`Events/Subscribe`） |
+| GraphQL | Subscription（graphql-transport-ws） | 同じ |
+
+- 複数のプロセスで動かすときは、Event を配る `port.EventBus` と `port.EventLog` の共有の実装を渡す。テスト用にインメモリの実装を持つ
+- サイドカーでは、本体が Event をサイドカーの `POST /_events` に送り（`Authorization: Bearer` に `API_SIDECAR_PUBLISH_TOKEN`。本体への要求に使うトークンとは別にする）、Stream は本体が NDJSON で返す
+
 ## 6. 認証と認可（iam）
 
 ライブラリ・サイドカーは、iam に次の2つとして登録する。
