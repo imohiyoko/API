@@ -1,6 +1,6 @@
 # API Design Doc
 
-- Status: Draft / Last updated: 2026-11-07
+- Status: Draft / Last updated: 2026-12-17
 - このドキュメントは「今どうなっているか」だけを書く。判断の理由は [ADR](adr/README.md)、フェーズごとのゴールは [roadmap.md](roadmap.md)
 
 ## 1. 目的
@@ -240,8 +240,7 @@ API に出すフィールドには `api` タグを付ける。タグの無いフ
 | Webhook | AsyncAPI | 自前。署名（Standard Webhooks 形式）、再送、配信先の登録 |
 | SOAP | WSDL | 自前（`encoding/xml`）。M6 以降 |
 
-- Webhook は送る側なので、配信先の登録・一覧・削除の操作も自動で作り、その Event と同じ公開範囲に出す
-  - これらの操作は Event の `Anonymous` を継承しない。権限 `webhooks:manage` の `Authz` を持ち、配信先は登録した主体の Org（Org が無ければ主体）をリソースとして検査する。ほかの Org の配信先は見えない
+- Webhook は送る側。配信先の管理・署名・再送・配信時の認可はライブラリが持つ（5.3、ADR 0008）
 - 入力の検証・認証・認可・レートリミット・監査ログは、プロトコルに入る前の共通の層（`runtime`）で行う
 
 #### gRPC
@@ -256,6 +255,63 @@ API に出すフィールドには `api` タグを付ける。タグの無いフ
 - proto3 では、スカラーが「無い」ことと「ゼロ値」を区別できない。gRPC では、必須のスカラーはゼロ値として受ける（REST なら required のエラーになる入力も通る）。区別したいフィールドは省略できる（optional）ものにする
 - 認証は metadata の `authorization: Bearer <token>`。エラーの対応は invalid_argument → `INVALID_ARGUMENT`、unauthenticated → `UNAUTHENTICATED`、permission_denied → `PERMISSION_DENIED`、not_found → `NOT_FOUND`、conflict → `ALREADY_EXISTS`、failed_precondition → `FAILED_PRECONDITION`、resource_exhausted → `RESOURCE_EXHAUSTED`、unavailable → `UNAVAILABLE`、internal → `INTERNAL`。見せる中身は REST と同じ開示のルール（4.1）で、メッセージは status の message、コードは `google.rpc.ErrorInfo` の reason、拒否の理由は ErrorInfo の metadata `reasons`（カンマ区切り）に入れる
 - サーバーリフレクションは internal だけ既定で載せる（`AudienceConfig.GRPCReflection`）。載せると、契約を持たない呼び出し元にも操作と型が見えるため
+
+### 5.3 Webhook（M5）
+
+Webhook は Event を外へ POST する送る側の仕組みで、ライブラリ（とサイドカー）が共通で持つ（ADR 0008）。サービスは Event を定義して `Expose(…, define.Webhook)` を書き、発生させるだけでよい。受ける側（ほかのサービスからの Webhook）は範囲外。
+
+#### 管理の操作
+
+Event を Webhook に出す公開範囲ごとに、次の操作を自動で作り、その公開範囲の REST（と、出していればほかのプロトコル）に出す。Event の `Anonymous` は継承しない。
+
+| 操作 | 種類 | 権限 |
+|---|---|---|
+| `webhooks.endpoints.create`（URL・購読する Event の種類・説明） | Command | `webhooks:manage` |
+| `webhooks.endpoints.list`・`webhooks.endpoints.get` | Query | `webhooks:read` |
+| `webhooks.endpoints.update`・`webhooks.endpoints.delete` | Command | `webhooks:manage` |
+| `webhooks.endpoints.rotate_secret`（猶予期間） | Command | `webhooks:manage` |
+| `webhooks.endpoints.test`（試しの配信） | Command | `webhooks:manage` |
+| `webhooks.deliveries.list`・`webhooks.deliveries.redeliver` | Query・Command | `webhooks:read`・`webhooks:manage` |
+| `webhooks.event_types.list`（この公開範囲で受け取れる Event） | Query | `webhooks:read` |
+
+- 配信先の持ち主は登録した主体の Org（Org が無ければ主体）。その Org をリソースとして判定するので、ほかの Org の配信先・配信の記録は見えない。登録した主体も記録する
+- これらの権限も `iam-catalog` の書き出しに含める（例：`users-api.webhooks:manage`）
+- REST のパスと HTTP メソッドはライブラリが `define.HTTP` で決める（例：`POST /webhooks/endpoints/{id}/rotate_secret`）。利用者の操作と名前がぶつかれば 4.3 のエラー
+- 1つの持ち主が持てる配信先の数に上限を置く（既定20）。作成・更新・削除・ローテーションは監査ログに残す
+
+#### 購読の認可
+
+- **Org で分ける**：Event を発生させるときに、その Event が属する Org を渡す（`Authz` のある Event では必須）。配信先には、持ち主の Org と同じ Org の Event だけを送る。Org を持たない持ち主（Org に属さない主体）には、Org の無い Event だけを送る。Event の種類は Org で分けず、どの Org でも同じ種類を購読する
+- 登録・更新のとき：購読する Event ごとに、その Event の `Authz` の操作を、登録した主体のトークンで判定する。持っていなければ `permission_denied`。`Anonymous` の Event は、`webhooks:manage` だけで購読できる（判定する操作が無い）
+- 配信のとき：Event の `Authz` を、配信先の持ち主（登録した主体）で判定する。拒まれた配信は送らず、配信の記録に `permission_denied` を残す。主体が消えた・無効になったら配信先を止める。`Anonymous` の Event は判定しない。トークンの無い判定には iam の機能が要る（6.1）。使えるまでは、配信時の判定をせず、Org で分けたうえで partner・public には薄いイベントだけを送る
+
+#### 本文
+
+- 既定は**薄いイベント**：`{"type", "id", "occurred_at", "resource": {"type", "id"}}`。受け手は自分のトークンでいつもの API から中身を取る
+- **厚いイベント**（`data` に Event の出力を載せる）は配信先ごとに選ぶ。配信時の認可が使えるまでは internal だけで選べる（社内のサービスで、登録時の判定と Org で分けることだけに頼る）。載せるときは公開範囲のフィールドの `min` で絞る
+
+#### 署名
+
+- [Standard Webhooks](https://www.standardwebhooks.com/) の形式。ヘッダーは `webhook-id`（Event の ID。再送でも変わらない）・`webhook-timestamp`・`webhook-signature`（`v1,` + `id.timestamp.本文` の HMAC-SHA256 の base64）
+- シークレット（`whsec_` + 32バイト）は配信先ごとにサーバーで作り、作成とローテーションの応答で一度だけ見せる。HMAC に平文が要るので、ハッシュではなく `port.SecretCipher` で暗号化して保存する（ホスト先が KMS などで実装する）
+- ローテーションは、猶予期間（既定24時間、最大7日）のあいだ新旧の両方の署名を並べて送る
+- 受け手には、時刻のずれを5分まで許すことと、`webhook-id` で重複を捨てることを契約（AsyncAPI）に書く。Go の受け手向けに検証の関数を出す
+
+#### 配信先の URL
+
+- https だけ
+- 接続する時点で解決した IP を確かめ、ループバック・プライベート・リンクローカル（メタデータの口を含む）・CGNAT・マルチキャスト・IPv6 のユニークローカルを拒む（DNS リバインディング対策）。ホスト先が許可・拒否の一覧を足せる
+- 開発用（`-dev`）だけは、ループバックへの http を許す（登録時と接続時の両方で）。それ以外のアドレスの拒否は `-dev` でも変えない
+- リダイレクトは追わない。応答の本文は先頭の1KBだけを記録に残す
+- 登録した配信先は、確認のイベント（`webhook.verify`）の `challenge` を応答の本文で返すまで有効にしない
+
+#### 配信と再送
+
+- 保証するのは「2xx を受けるまで、最大3日（既定）再送する」こと。同じ Event が2回以上届くことはある（`webhook-id` で重複を捨てる）
+- 2xx で成功。タイムアウト（既定10秒）・5xx・429・接続の失敗は、指数的な間隔で再送する。410 はすぐ配信先を止める。それ以外の 4xx は再送しない（受け手の誤りとして配信の記録に残す）
+- 再送しきれなかったら配信先を止め、持ち主に `webhook.endpoint.disabled` を残す
+- 届かなかった Event は、受け手が `webhooks.deliveries.list` で見つけて `webhooks.deliveries.redeliver` で送り直させるか、いつもの API の一覧で取り直す。配信の記録は既定で30日残す
+- 配信先の保存（`port.WebhookStore`）と待ち行列（`port.DeliveryQueue`）はポートに閉じる。テスト用にインメモリの実装を持つ。複数のプロセスで動かすときは共有の実装を渡す
 
 ## 6. 認証と認可（iam）
 
@@ -302,6 +358,7 @@ iam を起動した E2E は `scripts/e2e-iam.sh`（CI）。
 | [iam#154](https://github.com/imohiyoko/iam/issues/154) | アクセストークンを対象の API に限る（RFC 8707） | 公開範囲をまたぐトークンの持ち込みを防ぐ | 使える（口の `Resource`。iam の側でも `introspection_clients` で限れる） |
 | [iam#195](https://github.com/imohiyoko/iam/issues/195) | iam 自身の権限と連携先の権限の名前空間を分ける | 操作の権限が iam の管理の権限と重ならない | 使える（iam の ADR 0121。権限のカタログ） |
 | [iam#190](https://github.com/imohiyoko/iam/issues/190) | サービスアカウントのトークンのイントロスペクションに `org_id` | partner（Org ごとの受け付けとレートリミット） | 使える |
+| 未起票 | トークン無しに、主体の ID で `authz:check` する（主体が無効なら拒む） | Webhook の配信時の認可（5.3）・厚いイベント | 依頼する |
 
 ## 7. 未決事項
 

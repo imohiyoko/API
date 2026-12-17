@@ -19,3 +19,4 @@
 | [0005](0005-closed-by-default.md) | 公開範囲ごとに口と契約を分け、既定は公開しない | 承認 |
 | [0006](0006-protocol-order.md) | プロトコルは REST と gRPC から始め、SOAP は最後にする | 承認 |
 | [0007](0007-in-process-call-and-optional-protocols.md) | プロセス内から操作を呼ぶ口を足し、gRPC・YAML は使う利用者だけが含めるパッケージに分ける | 承認 |
+| [0008](0008-webhook-delivery.md) | Webhook は配信先の管理・署名・再送・配信時の認可をライブラリが持つ共通の仕組みにする | 承認 |
