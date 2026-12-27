@@ -30,7 +30,7 @@ func TestGenerateInternal(t *testing.T) {
 		"package users.internal;",
 		"service Users {",
 		"rpc Get(UsersGetRequest) returns (UsersGetResponse);",
-		"string note = 4;",
+		"  // Omitted when the caller is not allowed to see it.\n  optional string note = 4;",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q", want)

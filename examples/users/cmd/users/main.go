@@ -56,7 +56,7 @@ func main() {
 		}
 	} else {
 		log.Print("IAM_PUBLIC_URL is not set: using development tokens")
-		cfg.Authenticator, cfg.Authorizer = memory.DevTokens("users:read", "users:list", "users:create", "users:delete")
+		cfg.Authenticator, cfg.Authorizer = memory.DevTokens(users.Actions...)
 	}
 	srv, err := runtime.Build(reg, cfg)
 	if err != nil {

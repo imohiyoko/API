@@ -79,6 +79,7 @@
           {
             "name": "note",
             "min": "internal",
+            "authz": "users.notes:read",
             "schema": {
               "type": "string"
             }
@@ -93,6 +94,9 @@
       "authz": {
         "action": "users:list"
       },
+      "checks": [
+        "users:read"
+      ],
       "expose": [
         {
           "audience": "internal",
@@ -155,6 +159,7 @@
             {
               "name": "note",
               "min": "internal",
+              "authz": "users.notes:read",
               "schema": {
                 "type": "string"
               }
@@ -232,6 +237,7 @@
           {
             "name": "note",
             "min": "internal",
+            "authz": "users.notes:read",
             "schema": {
               "type": "string"
             }

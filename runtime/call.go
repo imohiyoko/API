@@ -22,6 +22,8 @@ type opCall struct {
 	spec *manifest.Operation
 	op   define.Operation
 	cfg  Config
+	// fieldActions は、この公開範囲に見える出力のフィールドの権限（manifest.Field.Authz）。
+	fieldActions []string
 }
 
 // run は呼び出しを行い、公開範囲に見えるフィールドだけの出力（define.Encode の結果）を返す。
@@ -101,25 +103,22 @@ func (c *opCall) serve(ctx context.Context, t *auditTrail, token string, hasToke
 	}
 	t.in, t.decoded = in, true
 
-	// 認可（iam の authz:check）。
-	if a := c.spec.Authz; a != nil {
-		req := port.CheckRequest{Principal: *principal, Action: a.Action, ResourceType: a.ResourceType}
-		if a.ResourceField != "" {
-			req.ResourceID = c.op.ResourceID(in, a.ResourceField)
-		}
-		d, err := c.cfg.Authorizer.Check(ctx, req)
-		if err != nil {
-			return nil, c.unavailable("authorize", err)
-		}
-		if !d.Allowed {
-			return nil, &define.Error{Code: define.CodePermissionDenied, Reasons: d.Reasons}
-		}
-	}
-	out, err := c.op.Call(ctx, in)
+	withheld, err := c.authorize(ctx, principal, in)
 	if err != nil {
 		return nil, err
 	}
-	return define.Encode(out, func(min string) bool { return c.m.Visible(min, c.aud) })
+	out, err := c.op.Call(define.WithAuthorizer(ctx, handlerAuthorizer{c}, c.spec.Actions()...), in)
+	if err != nil {
+		return nil, err
+	}
+	enc, err := define.Encode(out, func(min string) bool { return c.m.Visible(min, c.aud) })
+	if err != nil {
+		return nil, err
+	}
+	if len(withheld) > 0 {
+		withhold(enc, c.spec.Output, withheld)
+	}
+	return enc, nil
 }
 
 func (c *opCall) unavailable(step string, err error) error {

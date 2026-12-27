@@ -41,7 +41,7 @@ type Catalog struct {
 // maxCatalogPermissions は iam の1つのカタログの権限の上限。
 const maxCatalogPermissions = 500
 
-// CatalogFromManifest は、マニフェストの操作の Authz から iam の権限のカタログを作る。説明はその権限を求める操作の名前。
+// CatalogFromManifest は、マニフェストの操作の権限（Authz、Checks、出力のフィールドの authz）から iam の権限のカタログを作る。説明はその権限を求める操作の名前。
 // displayName が空ならマニフェストの API の名前（64 文字まで）。iam の権限の形に合わない Authz があればエラー。
 func CatalogFromManifest(m *manifest.Manifest, prefix, displayName string) (Catalog, error) {
 	if !ValidCatalogPrefix(prefix) {
@@ -56,13 +56,12 @@ func CatalogFromManifest(m *manifest.Manifest, prefix, displayName string) (Cata
 	ops := map[string][]string{}
 	for i := range m.Operations {
 		op := &m.Operations[i]
-		if op.Authz == nil {
-			continue
+		for _, a := range op.Actions() {
+			if !actionRE.MatchString(a) {
+				return Catalog{}, fmt.Errorf("iam: %s: authz action %q is not an iam permission (<resource>:<action>, lowercase)", op.Name, a)
+			}
+			ops[a] = append(ops[a], op.Name)
 		}
-		if !actionRE.MatchString(op.Authz.Action) {
-			return Catalog{}, fmt.Errorf("iam: %s: authz action %q is not an iam permission (<resource>:<action>, lowercase)", op.Name, op.Authz.Action)
-		}
-		ops[op.Authz.Action] = append(ops[op.Authz.Action], op.Name)
 	}
 	if len(ops) > maxCatalogPermissions {
 		return Catalog{}, fmt.Errorf("iam: %d permissions: an iam catalog holds at most %d", len(ops), maxCatalogPermissions)

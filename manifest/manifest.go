@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -63,13 +64,15 @@ type Manifest struct {
 // Operation は1つの操作。
 type Operation struct {
 	// Name は `users.get` のような、小文字の語をドットでつないだ名前。
-	Name      string     `json:"name"`
-	Kind      string     `json:"kind"`
-	Doc       string     `json:"doc,omitempty"`
-	Authz     *Authz     `json:"authz,omitempty"`
-	Anonymous bool       `json:"anonymous,omitempty"`
-	Expose    []Exposure `json:"expose,omitempty"`
-	HTTP      *HTTP      `json:"http,omitempty"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	Doc       string `json:"doc,omitempty"`
+	Authz     *Authz `json:"authz,omitempty"`
+	Anonymous bool   `json:"anonymous,omitempty"`
+	// Checks は、ハンドラーが中で判定する権限（define.Can など。Authz と出力のフィールドの権限は書かなくてよい）。
+	Checks []string   `json:"checks,omitempty"`
+	Expose []Exposure `json:"expose,omitempty"`
+	HTTP   *HTTP      `json:"http,omitempty"`
 	// RateLimits は公開範囲ごとのレートリミット。無い公開範囲では数えない。
 	RateLimits []RateLimit `json:"rate_limits,omitempty"`
 	// Audit は操作ログの上書き。無ければ、Command はすべて、Query は失敗だけを残し、入力の値は残さない。
@@ -84,6 +87,48 @@ type Authz struct {
 	ResourceType string `json:"resource_type,omitempty"`
 	// ResourceField はリソースの ID を取る入力のフィールドの名前（API 上の名前）。
 	ResourceField string `json:"resource_field,omitempty"`
+}
+
+// Actions は、この操作が判定に使う権限のすべて（Authz、Checks、出力のフィールドの Authz）を、重ならないように返す。
+func (o *Operation) Actions() []string {
+	var out []string
+	add := func(a string) {
+		if a != "" && !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	if o.Authz != nil {
+		add(o.Authz.Action)
+	}
+	for _, a := range o.Checks {
+		add(a)
+	}
+	for _, a := range o.Output.FieldActions(func(string) bool { return true }) {
+		add(a)
+	}
+	return out
+}
+
+// FieldActions は、visible が真を返すフィールドの Authz を、入れ子の中も含めて重ならないように返す。
+func (s Schema) FieldActions(visible func(min string) bool) []string {
+	var out []string
+	var walk func(Schema)
+	walk = func(s Schema) {
+		for _, f := range s.Fields {
+			if !visible(f.Min) {
+				continue
+			}
+			if f.Authz != "" && !slices.Contains(out, f.Authz) {
+				out = append(out, f.Authz)
+			}
+			walk(f.Schema)
+		}
+		if s.Items != nil {
+			walk(*s.Items)
+		}
+	}
+	walk(s)
+	return out
 }
 
 // Audit は操作ログの上書き（ADR 0011）。付けた操作は、Query の成功も残す。
@@ -113,13 +158,18 @@ type Schema struct {
 	Fields []Field `json:"fields,omitempty"`
 }
 
+// WithheldNote は、Authz のあるフィールドに付ける契約ファイルの説明。どの権限が要るかは、公開範囲の外に出さないよう書かない。
+const WithheldNote = "Omitted when the caller is not allowed to see it."
+
 // Field は object のフィールド。
 type Field struct {
 	Name string `json:"name"`
 	// In は入力のときの場所（path・query・body）。出力では空。
 	In string `json:"in,omitempty"`
 	// Min はこのフィールドを見せる最も狭い公開範囲。空なら操作を出すすべての公開範囲に出る（design.md 4.2）。
-	Min      string `json:"min,omitempty"`
+	Min string `json:"min,omitempty"`
+	// Authz は、出力のこのフィールドを見るのに要る権限。主体に無ければ、フィールドごと落とす（ADR 0012）。入力には書けない。
+	Authz    string `json:"authz,omitempty"`
 	Optional bool   `json:"optional,omitempty"`
 	Schema   Schema `json:"schema"`
 }

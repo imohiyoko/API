@@ -139,7 +139,8 @@ func Build(reg *define.Registry, cfg Config) (*Server, error) {
 		for i := range m.Operations {
 			spec := &m.Operations[i]
 			if spec.ExposedTo(aud) {
-				calls[spec.Name] = &opCall{m: m, aud: aud, ac: ac, spec: spec, op: ops[spec.Name], cfg: cfg}
+				calls[spec.Name] = &opCall{m: m, aud: aud, ac: ac, spec: spec, op: ops[spec.Name], cfg: cfg,
+					fieldActions: spec.Output.FieldActions(func(min string) bool { return m.Visible(min, aud) })}
 			}
 		}
 		s.calls[aud] = calls

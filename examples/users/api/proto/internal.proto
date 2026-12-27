@@ -24,7 +24,8 @@ message UsersGetResponse {
   string id = 1;
   string name = 2;
   string email = 3;
-  string note = 4;
+  // Omitted when the caller is not allowed to see it.
+  optional string note = 4;
 }
 
 message UsersListRequest {
@@ -38,7 +39,8 @@ message UsersListResponse {
     string id = 1;
     string name = 2;
     string email = 3;
-    string note = 4;
+    // Omitted when the caller is not allowed to see it.
+    optional string note = 4;
   }
 }
 
@@ -52,7 +54,8 @@ message UsersCreateResponse {
   string id = 1;
   string name = 2;
   string email = 3;
-  string note = 4;
+  // Omitted when the caller is not allowed to see it.
+  optional string note = 4;
 }
 
 message UsersDeleteRequest {

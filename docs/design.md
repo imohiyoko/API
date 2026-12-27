@@ -145,6 +145,7 @@ API に出すフィールドには `api` タグを付ける。タグの無いフ
 | `api:"name"` | API 上の名前 |
 | `api:"id,path"` | 入力の場所（`path`・`query`・`body`）。既定は Query なら `query`、Command なら `body`。入力の一番上のフィールドでだけ効く |
 | `api:"email,min=partner"` | 見せる最も狭い公開範囲。それより狭い公開範囲では、出力から落とし、入力では無いものとして扱う |
+| `api:"salary,authz=salaries:read"` | 出力で、この権限のある主体にだけ見せる。無ければフィールドごと落とす（3.3）。入力には書けない |
 | `api:"note,optional"` | 省略できる。ポインターの型も省略できる |
 
 対応する型は、文字列・真偽値・整数・浮動小数点数・`time.Time`（RFC 3339）・`[]byte`・スライス・struct とそのポインター。map と再帰する型は定義のエラーにする。
@@ -153,6 +154,26 @@ API に出すフィールドには `api` タグを付ける。タグの無いフ
 
 - ハンドラーは `define.Errorf(define.CodeNotFound, ...)` のように種類の付いたエラーを返す。種類の無いエラーは `internal` として扱い、中身は見せない
 - `define.PrincipalFrom(ctx)` で認証済みの主体、`define.AudienceFrom(ctx)` で要求を受けた公開範囲を取れる
+
+### 3.3 行と項目の認可
+
+ADR 0012。操作の `Authz` のほかに、ハンドラーの中と、出力の項目ごとに判定できる。主体と Org は要求のものに決まっていて、引数では渡せない。
+
+```go
+define.Query[ListIn, []Deal]("deals.list",
+    define.Authz("deals:list"),
+    define.Checks("deals:read", "deals:edit"), // ハンドラーの中で使う権限
+).Handle(func(ctx context.Context, in ListIn) ([]Deal, error) {
+    on := func(d Deal) port.CheckItem { return define.On("deal", d.ID) }
+    return define.Filter(ctx, "deals:read", load(in), on) // 見てよい行だけ
+})
+```
+
+- `Can`（1件。真偽）、`Require`（1件。許されなければ `permission_denied`）、`CanAll`（対象ごとの真偽）、`Filter`（許された行だけ）
+- 判定できなければ、許可にせず `unavailable`。ハンドラーは受け取ったエラーをそのまま返す
+- 使う権限は `define.Checks`（マニフェストの `checks`）で宣言する。宣言していない権限の判定は `internal`
+- 項目の権限（`authz=`）は、操作の `Authz` と合わせてハンドラーの前に1回で判定し、無い項目を共通の層で落とす。トークンの無い呼び出しでは必ず落とす。契約では必須から外れ、出ないことがあると書かれる（gRPC のスカラーは `optional`）
+- 問い合わせは `port.BatchAuthorizer` でまとめる。iam では `authz:batch-check` を `iam.Config.BatchMax`（既定100。iam の `authz.batch_check_max` 以下にする）件ごとに1回
 
 ## 4. 公開範囲
 
@@ -190,7 +211,7 @@ API に出すフィールドには `api` タグを付ける。タグの無いフ
 エラー：
 
 - 種類とプロトコルの組み合わせが 5.1 の表で「―」
-- 名前の形、公開範囲・プロトコルの名前、入力の場所の誤り（Query の body など）、`Authz` と `Anonymous` の併用、`Authz` のリソースのフィールドが入力に無い
+- 名前の形、公開範囲・プロトコルの名前、入力の場所の誤り（Query の body など）、`Authz` と `Anonymous` の併用、`Authz` のリソースのフィールドが入力に無い、入力のフィールドに `authz=` がある
 - どこかの公開範囲に出すのに `Authz` も `Anonymous` も無い
 - REST に出す Command の HTTP メソッドが決まらない（5.1）
 - 同じ公開範囲・プロトコルの中で、パス・メソッド名・メッセージ名・フィールド名がぶつかる
@@ -363,7 +384,7 @@ srv, err := runtime.Build(reg, runtime.Config{…, Audit: rec})
 操作の名前の空間：iam のロールの権限は、iam 自身の管理の権限（`users:read`・`users:delete` など）と、連携先の権限（`<接頭辞>.<リソース>:<操作>`）に分かれる（iam の ADR 0121）。連携先の権限は、iam に登録した**権限のカタログ**にあるものだけが使える。
 
 - `iam.Config.PermissionCatalog`（環境変数 `IAM_PERMISSION_CATALOG`、例：`users-api`）は必須。check には `<カタログ>.<Authz の操作>`（例：`users-api.users:read`）を渡し、ロールにもこの名前で入れる。トークンのスコープはリソースごとの OAuth のスコープなので接頭辞を付けない
-- カタログの中身は定義から書き出す：`api -manifest … iam-catalog -prefix users-api` が `POST /v1/admin/permission-catalogs` の本体を出す（権限は操作の `Authz` の一覧、説明はそれを求める操作の名前）。`Authz` の操作が iam の権限の形（小文字の `<リソース>:<操作>`）に合わなければエラー
+- カタログの中身は定義から書き出す：`api -manifest … iam-catalog -prefix users-api` が `POST /v1/admin/permission-catalogs` の本体を出す（権限は操作の `Authz`・`Checks` と項目の `authz=` の一覧、説明はそれを求める操作の名前）。`Authz` の操作が iam の権限の形（小文字の `<リソース>:<操作>`）に合わなければエラー
 - `AdminToken` には、realm 全体ではなくこのカタログの `authz:check`（`resource_type: permission_catalog`、`resource_id`: 接頭辞）だけを付与したサービスアカウントを使う。ほかの API の権限や iam 自身の権限は問い合わせられない
 
 iam のリソースに `introspection_clients`（iam の ADR 0120）でこの API の連携先を登録すれば、ほかの連携先にはこのリソースに向けたトークンを確かめさせない。
@@ -377,7 +398,7 @@ iam を起動した E2E は `scripts/e2e-iam.sh`（CI）。
 |---|---|---|---|
 | [iam#151](https://github.com/imohiyoko/iam/issues/151) | サービスアカウントのトークンをリソースサーバーが検証できる | internal・partner の認証 | 使える（iam の ADR 0112・0120。`principal_type` を使う。API キーは受けない） |
 | [iam#152](https://github.com/imohiyoko/iam/issues/152) | `authz:check` の主体にサービスアカウント | internal・partner の認可 | 使える |
-| [iam#153](https://github.com/imohiyoko/iam/issues/153) | 複数の判定をまとめる batch check | GraphQL・一覧 | iam にある（`authz:batch-check`）。使うのは M4 |
+| [iam#153](https://github.com/imohiyoko/iam/issues/153) | 複数の判定をまとめる batch check | GraphQL・一覧 | 使える（`authz:batch-check`。3.3。M4 でも同じものを使う） |
 | [iam#154](https://github.com/imohiyoko/iam/issues/154) | アクセストークンを対象の API に限る（RFC 8707） | 公開範囲をまたぐトークンの持ち込みを防ぐ | 使える（口の `Resource`。iam の側でも `introspection_clients` で限れる） |
 | [iam#195](https://github.com/imohiyoko/iam/issues/195) | iam 自身の権限と連携先の権限の名前空間を分ける | 操作の権限が iam の管理の権限と重ならない | 使える（iam の ADR 0121。権限のカタログ） |
 | [iam#190](https://github.com/imohiyoko/iam/issues/190) | サービスアカウントのトークンのイントロスペクションに `org_id` | partner（Org ごとの受け付けとレートリミット） | 使える |

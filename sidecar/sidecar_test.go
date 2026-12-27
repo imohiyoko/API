@@ -82,7 +82,7 @@ func server(t *testing.T, upstreamURL string) *runtime.Server {
 		Add("user", port.Principal{Type: port.PrincipalUser, ID: "usr_9", SID: "ses_1", Actor: &port.Actor{ID: "cli_b", Actor: &port.Actor{ID: "cli_a"}}})
 	authz := memory.NewAuthorizer()
 	for _, id := range []string{"sva_in", "sva_p", "usr_9"} {
-		for _, a := range []string{"users:read", "users:list", "users:create", "users:delete"} {
+		for _, a := range []string{"users:read", "users:list", "users:create", "users:delete", "users.notes:read"} {
 			authz.Allow(memory.Grant{PrincipalID: id, Action: a})
 		}
 	}

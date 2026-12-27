@@ -96,6 +96,15 @@ func Check(m *Manifest) []Diagnostic {
 				add(Error, n, "Authz resource field %q is not an input field", op.Authz.ResourceField)
 			}
 		}
+		for _, a := range op.Checks {
+			if a == "" {
+				add(Error, n, "Checks needs action names")
+			}
+		}
+		if len(op.Input.FieldActions(func(string) bool { return true })) > 0 {
+			// 入力を黙って無視すると、書き込みが守られていると取り違える。
+			add(Error, n, "input fields cannot have authz (check in the handler with define.Require)")
+		}
 		if op.Audit != nil {
 			for _, f := range op.Audit.Fields {
 				if !hasField(op.Input, f) {

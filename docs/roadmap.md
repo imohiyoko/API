@@ -107,6 +107,16 @@
 - [x] トークンと、選んでいない入力の値が出ないテストが通る（`runtime/audit_test.go`、`scripts/e2e-iam.sh`）
 - [x] すべてのイベントに主体の Org が付き、違う Org の主体の操作は違う `org_id` になるテストが通る（`runtime/audit_test.go`）
 
+## M3.8 行と項目の認可
+
+**ゴール**：一覧の行と出力の項目を、人の権限で絞れる（ADR 0012、#18）。
+
+### 完了条件
+
+- [x] N 件の一覧の判定で、iam への問い合わせが上限の件数ごとに1回になるテストが通る（`adapters/iam/iam_test.go`、`runtime/authorize_test.go`）
+- [x] iam に届かないとき、許可にならず `unavailable` になるテストが通る（`runtime/authorize_test.go`）
+- [x] 権限の無い項目が、REST・gRPC・Invoke のどれでも出ないテストが通る（`runtime/authorize_test.go`。実際の iam は `scripts/e2e-iam.sh`）
+
 ## M4 GraphQL
 
 - SDL の生成と実行。フィールドの公開範囲の絞り込み

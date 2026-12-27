@@ -39,8 +39,14 @@ func PackageName(m *manifest.Manifest, audience string) string {
 // Descriptor は公開範囲の .proto の記述子を作る。フィールドの番号は、定義の中のフィールドの順番（1から）で、
 // 公開範囲で見えないフィールドを除いても変わらない。定義のフィールドの順番を変えると、互換性が壊れる。
 func Descriptor(m *manifest.Manifest, audience string) (*descriptorpb.FileDescriptorProto, error) {
+	fd, _, err := descriptor(m, audience)
+	return fd, err
+}
+
+// descriptor は、記述子と、権限が無いと落ちるフィールド（builder.withheld）を返す。
+func descriptor(m *manifest.Manifest, audience string) (*descriptorpb.FileDescriptorProto, map[string]bool, error) {
 	pkg := PackageName(m, audience)
-	b := &builder{m: m, aud: audience, pkg: pkg}
+	b := &builder{m: m, aud: audience, pkg: pkg, withheld: map[string]bool{}}
 	fd := &descriptorpb.FileDescriptorProto{
 		Name:    ptr(strings.ReplaceAll(pkg, ".", "/") + ".proto"),
 		Package: ptr(pkg),
@@ -55,7 +61,7 @@ func Descriptor(m *manifest.Manifest, audience string) (*descriptorpb.FileDescri
 		n := op.ResolveGRPC()
 		req, err := b.message(n.Request, "."+pkg, op.Input)
 		if err != nil {
-			return nil, fmt.Errorf("%s: input: %w", op.Name, err)
+			return nil, nil, fmt.Errorf("%s: input: %w", op.Name, err)
 		}
 		out := op.Output
 		if out.Type != "object" {
@@ -64,7 +70,7 @@ func Descriptor(m *manifest.Manifest, audience string) (*descriptorpb.FileDescri
 		}
 		rep, err := b.message(n.Reply, "."+pkg, out)
 		if err != nil {
-			return nil, fmt.Errorf("%s: output: %w", op.Name, err)
+			return nil, nil, fmt.Errorf("%s: output: %w", op.Name, err)
 		}
 		fd.MessageType = append(fd.MessageType, req, rep)
 		svc, ok := services[n.Service]
@@ -82,7 +88,7 @@ func Descriptor(m *manifest.Manifest, audience string) (*descriptorpb.FileDescri
 	if b.timestamp {
 		fd.Dependency = []string{timestampFile}
 	}
-	return fd, nil
+	return fd, b.withheld, nil
 }
 
 // File は記述子を検証して、protoreflect の記述子にする。runtime の gRPC サーバーが使う。
@@ -106,6 +112,7 @@ type builder struct {
 	aud       string
 	pkg       string
 	timestamp bool
+	withheld  map[string]bool // 権限が無いと落ちるフィールド（メッセージの完全な名前.フィールド）
 }
 
 func (b *builder) message(name, scope string, s manifest.Schema) (*descriptorpb.DescriptorProto, error) {
@@ -121,6 +128,9 @@ func (b *builder) message(name, scope string, s manifest.Schema) (*descriptorpb.
 			JsonName: ptr(f.Name), // JSON（grpc-gateway や grpcurl）でも REST と同じ名前にする
 			Number:   ptr(int32(i + 1)),
 			Label:    descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+		}
+		if f.Authz != "" {
+			b.withheld[full+"."+f.Name] = true
 		}
 		fs := f.Schema
 		if fs.Type == "array" {
@@ -155,8 +165,8 @@ func (b *builder) message(name, scope string, s manifest.Schema) (*descriptorpb.
 				fp.TypeName = ptr(".google.protobuf.Timestamp")
 			}
 			fp.Type = t.Enum()
-			if f.Optional && fp.GetLabel() != descriptorpb.FieldDescriptorProto_LABEL_REPEATED && t != descriptorpb.FieldDescriptorProto_TYPE_MESSAGE {
-				// proto3 の optional（有無を区別する）。合成した oneof に入れる。
+			if (f.Optional || f.Authz != "") && fp.GetLabel() != descriptorpb.FieldDescriptorProto_LABEL_REPEATED && t != descriptorpb.FieldDescriptorProto_TYPE_MESSAGE {
+				// proto3 の optional（有無を区別する）。権限が無くて落ちた項目が、0 や空の値に見えないようにもする。合成した oneof に入れる。
 				fp.Proto3Optional = ptr(true)
 				fp.OneofIndex = ptr(int32(len(msg.OneofDecl)))
 				msg.OneofDecl = append(msg.OneofDecl, &descriptorpb.OneofDescriptorProto{Name: ptr("_" + f.Name)})
@@ -198,7 +208,7 @@ func ptr[T any](v T) *T { return &v }
 
 // Generate は公開範囲の .proto の本文を作る。同じ定義からは同じ本文になる。
 func Generate(m *manifest.Manifest, audience string) ([]byte, error) {
-	fd, err := Descriptor(m, audience)
+	fd, withheld, err := descriptor(m, audience)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +242,7 @@ func Generate(m *manifest.Manifest, audience string) ([]byte, error) {
 	}
 	for _, msg := range fd.MessageType {
 		w.WriteString("\n")
-		writeMessage(&w, msg, "", "."+fd.GetPackage())
+		writeMessage(&w, msg, "", "."+fd.GetPackage(), withheld)
 	}
 	return []byte(w.String()), nil
 }
@@ -243,7 +253,7 @@ func writeComment(w *strings.Builder, indent, text string) {
 	}
 }
 
-func writeMessage(w *strings.Builder, msg *descriptorpb.DescriptorProto, indent, scope string) {
+func writeMessage(w *strings.Builder, msg *descriptorpb.DescriptorProto, indent, scope string, withheld map[string]bool) {
 	fmt.Fprintf(w, "%smessage %s {\n", indent, msg.GetName())
 	inner := scope + "." + msg.GetName()
 	for _, f := range msg.Field {
@@ -262,11 +272,14 @@ func writeMessage(w *strings.Builder, msg *descriptorpb.DescriptorProto, indent,
 		if f.GetJsonName() != defaultJSONName(f.GetName()) {
 			opt = fmt.Sprintf(" [json_name = %q]", f.GetJsonName())
 		}
+		if withheld[inner+"."+f.GetName()] {
+			writeComment(w, indent+"  ", manifest.WithheldNote)
+		}
 		fmt.Fprintf(w, "%s  %s%s %s = %d%s;\n", indent, label, typ, f.GetName(), f.GetNumber(), opt)
 	}
 	for _, n := range msg.NestedType {
 		w.WriteString("\n")
-		writeMessage(w, n, indent+"  ", inner)
+		writeMessage(w, n, indent+"  ", inner, withheld)
 	}
 	fmt.Fprintf(w, "%s}\n", indent)
 }

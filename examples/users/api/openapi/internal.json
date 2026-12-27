@@ -81,14 +81,14 @@
                         "type": "string"
                       },
                       "note": {
+                        "description": "Omitted when the caller is not allowed to see it.",
                         "type": "string"
                       }
                     },
                     "required": [
                       "id",
                       "name",
-                      "email",
-                      "note"
+                      "email"
                     ],
                     "type": "object"
                   },
@@ -170,14 +170,14 @@
                       "type": "string"
                     },
                     "note": {
+                      "description": "Omitted when the caller is not allowed to see it.",
                       "type": "string"
                     }
                   },
                   "required": [
                     "id",
                     "name",
-                    "email",
-                    "note"
+                    "email"
                   ],
                   "type": "object"
                 }
@@ -294,14 +294,14 @@
                       "type": "string"
                     },
                     "note": {
+                      "description": "Omitted when the caller is not allowed to see it.",
                       "type": "string"
                     }
                   },
                   "required": [
                     "id",
                     "name",
-                    "email",
-                    "note"
+                    "email"
                   ],
                   "type": "object"
                 }

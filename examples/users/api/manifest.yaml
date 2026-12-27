@@ -41,12 +41,14 @@ operations:
       schema: {type: string}
     - name: note
       min: internal
+      authz: users.notes:read
       schema: {type: string}
 - name: users.list
   kind: query
   doc: ユーザーの一覧
   authz:
     action: users:list
+  checks: [users:read]
   expose:
   - audience: internal
     protocols: [rest, grpc]
@@ -76,6 +78,7 @@ operations:
         schema: {type: string}
       - name: note
         min: internal
+        authz: users.notes:read
         schema: {type: string}
 - name: users.create
   kind: command
@@ -111,6 +114,7 @@ operations:
       schema: {type: string}
     - name: note
       min: internal
+      authz: users.notes:read
       schema: {type: string}
 - name: users.delete
   kind: command

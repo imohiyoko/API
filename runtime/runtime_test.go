@@ -28,7 +28,7 @@ func newServer(t *testing.T) (*runtime.Server, *users.Store) {
 		Add("user-denied", port.Principal{Type: port.PrincipalUser, ID: "usr_2"})
 	authz := memory.NewAuthorizer()
 	for _, id := range []string{"sa_int", "sa_par", "usr_1"} {
-		for _, a := range []string{"users:read", "users:list", "users:create", "users:delete"} {
+		for _, a := range []string{"users:read", "users:list", "users:create", "users:delete", "users.notes:read"} {
 			authz.Allow(memory.Grant{PrincipalID: id, Action: a})
 		}
 	}

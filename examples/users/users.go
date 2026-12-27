@@ -4,17 +4,19 @@ package users
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/imohiyoko/API/define"
+	"github.com/imohiyoko/API/port"
 )
 
-// User はユーザー。email は partner 以上、note は internal だけに見せる。
+// User はユーザー。email は partner 以上、note は internal で、権限 users.notes:read のある主体にだけ見せる。
 type User struct {
 	ID    string `api:"id"`
 	Name  string `api:"name"`
 	Email string `api:"email,min=partner"`
-	Note  string `api:"note,min=internal"`
+	Note  string `api:"note,min=internal,authz=users.notes:read"`
 }
 
 type GetUserIn struct {
@@ -36,6 +38,9 @@ type DeleteUserIn struct {
 }
 
 type Deleted struct{}
+
+// Actions は、この API の権限の一覧（開発用のトークンに渡す）。
+var Actions = []string{"users:read", "users:list", "users:create", "users:delete", "users.notes:read"}
 
 // Store はインメモリのユーザーの保存先。
 type Store struct {
@@ -68,17 +73,23 @@ func Registry(s *Store) *define.Registry {
 	list := define.Query[ListUsersIn, []User]("users.list",
 		define.Doc("ユーザーの一覧"),
 		define.Authz("users:list"),
+		define.Checks("users:read"),
 		define.Expose(define.Internal, define.REST, define.GRPC),
 		define.Expose(define.Partner, define.REST),
 		define.RateLimit(define.Partner, "120/min"),
-	).Handle(func(_ context.Context, in ListUsersIn) ([]User, error) {
+	).Handle(func(ctx context.Context, in ListUsersIn) ([]User, error) {
 		s.mu.Lock()
-		defer s.mu.Unlock()
-		n := len(s.users)
-		if in.Limit != nil && *in.Limit < n {
-			n = max(*in.Limit, 0)
+		users := slices.Clone(s.users)
+		s.mu.Unlock()
+		// 見てよいユーザーだけを返す。
+		users, err := define.Filter(ctx, "users:read", users, func(u User) port.CheckItem { return define.On("user", u.ID) })
+		if err != nil {
+			return nil, err
 		}
-		return append([]User(nil), s.users[:n]...), nil
+		if in.Limit != nil && *in.Limit < len(users) {
+			users = users[:max(*in.Limit, 0)]
+		}
+		return users, nil
 	})
 
 	create := define.Command[CreateUserIn, User]("users.create",
