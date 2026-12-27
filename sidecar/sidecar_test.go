@@ -86,7 +86,7 @@ func server(t *testing.T, upstreamURL string) *runtime.Server {
 			authz.Allow(memory.Grant{PrincipalID: id, Action: a})
 		}
 	}
-	srv, err := runtime.Build(reg, runtime.Config{Authenticator: authn, Authorizer: authz})
+	srv, err := runtime.Build(reg, runtime.Config{Authenticator: authn, Authorizer: authz, Entitlements: memory.AllEntitled()})
 	if err != nil {
 		t.Fatal(err)
 	}

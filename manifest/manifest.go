@@ -69,6 +69,8 @@ type Operation struct {
 	Doc       string `json:"doc,omitempty"`
 	Authz     *Authz `json:"authz,omitempty"`
 	Anonymous bool   `json:"anonymous,omitempty"`
+	// Feature は、主体の Org の契約に要る機能の名前（ADR 0013）。
+	Feature string `json:"feature,omitempty"`
 	// Checks は、ハンドラーが中で判定する権限（define.Can など。Authz と出力のフィールドの権限は書かなくてよい）。
 	Checks []string   `json:"checks,omitempty"`
 	Expose []Exposure `json:"expose,omitempty"`

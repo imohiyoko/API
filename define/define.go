@@ -81,6 +81,13 @@ func Checks(actions ...string) Option {
 	return func(o *manifest.Operation) { o.Checks = append(o.Checks, actions...) }
 }
 
+// Feature は、主体の Org の契約に要る機能（例：Feature("export")）。Authz の後に、Org のプランと本人のシートを確かめる（ADR 0013）。
+// 拒否は permission_denied で、理由（not_in_plan・payment_required・no_seat・org_required）はどの公開範囲でも見せる。
+// 数の上限は、ハンドラーから LimitFrom で読む。
+func Feature(name string) Option {
+	return func(o *manifest.Operation) { o.Feature = name }
+}
+
 // Anonymous は、認証なしで呼べる操作にする。どの公開範囲に出す操作にも Authz か Anonymous が要る（design.md 4.2）。
 func Anonymous() Option {
 	return func(o *manifest.Operation) { o.Anonymous = true }

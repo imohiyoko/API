@@ -29,6 +29,8 @@ type Error struct {
 	Reasons []string
 	// RetryAfter は、もう一度呼べるまでの時間（レートリミット）。0 なら知らせない。
 	RetryAfter time.Duration
+	// ShowReasons は、Reasons をどの公開範囲でも見せるか。契約やシートのように、本人か管理者が直せる理由のときだけ真にする。
+	ShowReasons bool
 }
 
 func (e *Error) Error() string {

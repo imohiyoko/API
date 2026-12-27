@@ -39,6 +39,8 @@ type DeleteUserIn struct {
 
 type Deleted struct{}
 
+type ExportUsersIn struct{}
+
 // Actions は、この API の権限の一覧（開発用のトークンに渡す）。
 var Actions = []string{"users:read", "users:list", "users:create", "users:delete", "users.notes:read"}
 
@@ -121,5 +123,22 @@ func Registry(s *Store) *define.Registry {
 		return Deleted{}, define.Errorf(define.CodeNotFound, "user %s", in.ID)
 	})
 
-	return define.NewRegistry(define.WithName("users")).Add(get, list, create, del)
+	// 契約に export のある Org だけが使える。1回に出せる件数も契約で決まる（契約に無ければ全部）。
+	export := define.Query[ExportUsersIn, []User]("users.export",
+		define.Doc("ユーザーをまとめて書き出す"),
+		define.Authz("users:list"),
+		define.Feature("export"),
+		define.Expose(define.Internal, define.REST),
+		define.Expose(define.Partner, define.REST),
+	).Handle(func(ctx context.Context, _ ExportUsersIn) ([]User, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		n := len(s.users)
+		if limit, ok := define.LimitFrom(ctx, "export_rows"); ok && limit < int64(n) {
+			n = int(limit)
+		}
+		return slices.Clone(s.users[:n]), nil
+	})
+
+	return define.NewRegistry(define.WithName("users")).Add(get, list, create, del, export)
 }

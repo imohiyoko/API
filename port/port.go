@@ -148,6 +148,28 @@ func BatchCheck(ctx context.Context, a Authorizer, p Principal, items []CheckIte
 	return ds, nil
 }
 
+// EntitlementRequest は、主体の Org の契約で機能を使えるかの問い合わせ。
+type EntitlementRequest struct {
+	// Principal は OrgID のある主体。
+	Principal Principal
+	// Feature は define.Feature の機能の名前（接頭辞なし）。
+	Feature string
+}
+
+// Entitlement は、契約（プランとシート）の判定の結果。
+type Entitlement struct {
+	Allowed bool
+	// Reason は拒否の理由のコード（not_in_plan・payment_required・no_seat など）。どの公開範囲でも見せるので、本人が直せるものだけにする。
+	Reason string
+	// Limits は、いまの主体が使える数の上限（名前 → 値）。
+	Limits map[string]int64
+}
+
+// Entitlements は、Org がその機能を契約しているか・その人にシートがあるかを判定する。権限（Authorizer）とは別に、両方が許すときだけ通す。
+type Entitlements interface {
+	CheckEntitlement(ctx context.Context, req EntitlementRequest) (Entitlement, error)
+}
+
 // RateLimiter はレートリミットを数える。既定は runtime のプロセス内の実装。複数のプロセスで数えるなら、共有の保存先の実装を渡す。
 type RateLimiter interface {
 	// Allow は key の呼び出しを1回数え、許すか、許さないならもう一度呼べるまでの時間を返す。

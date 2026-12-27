@@ -68,6 +68,27 @@ func (c *opCall) withheld(ds []port.Decision) map[string]bool {
 	return out
 }
 
+// entitled は、主体の Org の契約で操作の機能を使えるかを確かめ、数の上限を返す。
+func (c *opCall) entitled(ctx context.Context, p port.Principal) (map[string]int64, error) {
+	deny := func(reason string) error {
+		return &define.Error{Code: define.CodePermissionDenied, Reasons: []string{reason}, ShowReasons: true}
+	}
+	if p.OrgID == "" {
+		return nil, deny("org_required")
+	}
+	e, err := c.cfg.Entitlements.CheckEntitlement(ctx, port.EntitlementRequest{Principal: p, Feature: c.spec.Feature})
+	if err != nil {
+		return nil, c.unavailable("entitlement", err)
+	}
+	if !e.Allowed {
+		if e.Reason == "" {
+			e.Reason = "not_entitled"
+		}
+		return nil, deny(e.Reason)
+	}
+	return e.Limits, nil
+}
+
 // withhold は、define.Encode の結果から、denied の権限が要るフィールドを落とす。型はマニフェストの出力から取るので、
 // Go の定義にもサイドカーの本体の出力にも同じに効く。
 func withhold(v any, s manifest.Schema, denied map[string]bool) {
