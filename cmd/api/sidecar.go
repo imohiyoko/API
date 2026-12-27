@@ -88,9 +88,7 @@ func sidecarMain(m *manifest.Manifest, args []string) int {
 	} else if *dev {
 		var actions []string
 		for _, op := range m.Operations {
-			if op.Authz != nil {
-				actions = append(actions, op.Authz.Action)
-			}
+			actions = append(actions, op.Actions()...)
 		}
 		cfg.Authenticator, cfg.Authorizer = memory.DevTokens(actions...)
 		log.Print("sidecar: using development tokens")

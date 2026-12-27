@@ -16,12 +16,15 @@ import (
 //	`api:"id,path"`               入力の場所（path・query・body。既定は Query なら query、Command なら body）。
 //	                              入力の一番上のフィールドでだけ効き、ほかでは無視する
 //	`api:"email,min=partner"`     見せる最も狭い公開範囲
+//	`api:"salary,authz=salaries:read"`
+//	                              出力で、この権限のある主体にだけ見せる。無ければフィールドごと落とす（ADR 0012）
 //	`api:"note,optional"`         省略できる（ポインターも省略できる）
 type fieldPlan struct {
 	name     string
 	index    []int
 	in       string
 	min      string
+	authz    string
 	optional bool
 	typ      reflect.Type
 }
@@ -68,6 +71,10 @@ func planFor(t reflect.Type) (*structPlan, error) {
 				f.optional = true
 			case strings.HasPrefix(opt, "min="):
 				f.min = strings.TrimPrefix(opt, "min=")
+			case strings.HasPrefix(opt, "authz="):
+				if f.authz = strings.TrimPrefix(opt, "authz="); f.authz == "" {
+					return nil, fmt.Errorf("%s.%s: authz needs an action", t, sf.Name)
+				}
 			default:
 				return nil, fmt.Errorf("%s.%s: unknown api tag option %q", t, sf.Name, opt)
 			}
@@ -93,7 +100,7 @@ func inputSchema(p *structPlan, defaultIn string) (manifest.Schema, error) {
 		if in == "" {
 			in = defaultIn
 		}
-		s.Fields = append(s.Fields, manifest.Field{Name: f.name, In: in, Min: f.min, Optional: f.optional, Schema: fs})
+		s.Fields = append(s.Fields, manifest.Field{Name: f.name, In: in, Min: f.min, Authz: f.authz, Optional: f.optional, Schema: fs})
 	}
 	return s, nil
 }
@@ -151,7 +158,7 @@ func schemaRec(t reflect.Type, visiting map[reflect.Type]bool) (manifest.Schema,
 			if err != nil {
 				return manifest.Schema{}, fmt.Errorf("%s: %w", f.name, err)
 			}
-			s.Fields = append(s.Fields, manifest.Field{Name: f.name, Min: f.min, Optional: f.optional, Schema: fs})
+			s.Fields = append(s.Fields, manifest.Field{Name: f.name, Min: f.min, Authz: f.authz, Optional: f.optional, Schema: fs})
 		}
 		return s, nil
 	}

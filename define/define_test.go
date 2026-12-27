@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/imohiyoko/API/define"
+	"github.com/imohiyoko/API/manifest"
 )
 
 type src struct {
@@ -163,5 +164,29 @@ func TestEncodeProjects(t *testing.T) {
 	b, _ := json.Marshal(v)
 	if strings.Contains(string(b), "secret") || strings.Contains(string(b), "Hidden") || !strings.Contains(string(b), `"id":"1"`) {
 		t.Fatalf("got %s", b)
+	}
+}
+
+type withAuthz struct {
+	Salary int `api:"salary,authz=salaries:read,min=internal"`
+}
+
+type emptyAuthz struct {
+	X string `api:"x,authz="`
+}
+
+func TestAuthzTag(t *testing.T) {
+	reg := func(op define.Operation) (*manifest.Manifest, error) { return define.NewRegistry().Add(op).Manifest() }
+	m, err := reg(define.Query[struct{}, []withAuthz]("a.list", define.Authz("a:list"), define.Checks("a:read")).
+		Handle(func(context.Context, struct{}) ([]withAuthz, error) { return nil, nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(m.Operations[0].Actions(), " "); got != "a:list a:read salaries:read" {
+		t.Errorf("actions: %s", got)
+	}
+	if _, err := reg(define.Query[struct{}, emptyAuthz]("a.get").
+		Handle(func(context.Context, struct{}) (emptyAuthz, error) { return emptyAuthz{}, nil })); err == nil {
+		t.Error("authz without an action: want an error")
 	}
 }

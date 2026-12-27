@@ -74,6 +74,13 @@ func Authz(action string, resource ...ResourceOption) Option {
 	}
 }
 
+// Checks は、ハンドラーが中で判定する権限（Can・CanAll・Require に渡す操作）の宣言。宣言していない権限の判定は internal の
+// エラーになる。契約と iam の権限のカタログに載せるためで、宣言が無いと、カタログに無い権限を問い合わせて黙って拒まれ続ける。
+// Authz の権限と、出力のフィールドの authz= の権限は書かなくてよい。
+func Checks(actions ...string) Option {
+	return func(o *manifest.Operation) { o.Checks = append(o.Checks, actions...) }
+}
+
 // Anonymous は、認証なしで呼べる操作にする。どの公開範囲に出す操作にも Authz か Anonymous が要る（design.md 4.2）。
 func Anonymous() Option {
 	return func(o *manifest.Operation) { o.Anonymous = true }

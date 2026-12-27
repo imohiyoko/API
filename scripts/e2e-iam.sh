@@ -91,7 +91,7 @@ adm /v1/admin/permission-catalogs "$(cat catalog.json)" >/dev/null
 checker_role=$(adm /v1/admin/roles '{"name":"users-api-checker","permissions":["authz:check"]}' | json '["id"]')
 read -r checker_id checker_secret < <(service_account users-api-checker)
 adm /v1/admin/role-bindings "{\"role\":\"$checker_role\",\"principal_type\":\"service_account\",\"principal_id\":\"$checker_id\",\"resource_type\":\"permission_catalog\",\"resource_id\":\"users-api\"}" >/dev/null
-editor=$(adm /v1/admin/roles '{"name":"users-editor","permissions":["users-api.users:read","users-api.users:list","users-api.users:create","users-api.users:delete"]}' | json '["id"]')
+editor=$(adm /v1/admin/roles '{"name":"users-editor","permissions":["users-api.users:read","users-api.users:list","users-api.users:create","users-api.users:delete","users-api.users.notes:read"]}' | json '["id"]')
 reader=$(adm /v1/admin/roles '{"name":"users-reader","permissions":["users-api.users:read","users-api.users:list"]}' | json '["id"]')
 read -r internal_id internal_secret < <(service_account internal-caller)
 read -r reader_id reader_secret < <(service_account internal-reader)
@@ -101,8 +101,8 @@ grant "$internal_id" "$editor"
 grant "$reader_id" "$reader"
 grant "$public_id" "$reader"
 grant "$partner_id" "$reader"
-all='users:read users:list users:create users:delete'
-scopes='["users:read","users:list","users:create","users:delete"]'
+all='users:read users:list users:create users:delete users.notes:read'
+scopes='["users:read","users:list","users:create","users:delete","users.notes:read"]'
 # introspection_clients でこのリソースサーバーだけが確かめられるようにする（iam の ADR 0120）。
 resource() { # uri name service-accounts-json
   adm /v1/admin/oauth/resources "{\"uri\":\"$1\",\"name\":\"$2\",\"scopes\":$scopes,\"service_accounts\":$3,\"introspection_clients\":[\"$client_id\"]}" >/dev/null
@@ -164,6 +164,20 @@ pub=http://127.0.0.1:8092
 expect "create with the internal token" 200 POST "$internal/users" "$internal_all" '{"name":"Ada","email":"ada@example.com"}'
 grep -q '"id":"usr_1"' "$work/body" || { echo "FAIL: create: $(cat "$work/body")"; exit 1; }
 expect "get with users:read" 200 GET "$internal/users/usr_1" "$internal_read"
+# 項目の権限（users.notes:read）と、一覧の行ごとの判定（iam の authz:batch-check）。
+note() { # want(yes|no) name
+  local got=no; if grep -q '"note"' "$work/body"; then got=yes; fi
+  [ "$got" = "$1" ] || { echo "FAIL: $2: want note=$1: $(cat "$work/body")"; exit 1; }
+  echo "ok: $2 (note: $got)"
+}
+note no "the note without the scope users.notes:read"
+expect "get with users.notes:read" 200 GET "$internal/users/usr_1" "$internal_all"
+note yes "the note with users.notes:read"
+expect "get without the role for notes" 200 GET "$internal/users/usr_1" "$reader_all"
+note no "the note without the role"
+expect "list" 200 GET "$internal/users" "$reader_all"
+grep -q '"id":"usr_1"' "$work/body" || { echo "FAIL: list: $(cat "$work/body")"; exit 1; }
+note no "the list without the role for notes"
 expect "delete without users:delete" 403 DELETE "$internal/users/usr_1" "$internal_read"
 grep -q scope_missing "$work/body" || { echo "FAIL: reason: $(cat "$work/body")"; exit 1; }
 expect "delete without the role" 403 DELETE "$internal/users/usr_1" "$reader_all"

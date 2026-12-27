@@ -34,6 +34,11 @@ func TestCheckReportsEveryRule(t *testing.T) {
 		{"kind x protocol", []manifest.Operation{op("a.get", "query", func(o *manifest.Operation) {
 			o.Expose[0].Protocols = []string{"webhook"}
 		})}, manifest.Error, "cannot be exposed over webhook"},
+		{"authz on an input field", []manifest.Operation{op("a.get", "query", func(o *manifest.Operation) {
+			o.Input.Fields = append(o.Input.Fields, manifest.Field{Name: "x", In: "query", Authz: "a:b", Schema: str()})
+		})}, manifest.Error, "input fields cannot have authz"},
+		{"empty check", []manifest.Operation{op("a.get", "query", func(o *manifest.Operation) { o.Checks = []string{""} })},
+			manifest.Error, "Checks needs action names"},
 		{"public without authz", []manifest.Operation{op("a.get", "query", func(o *manifest.Operation) { o.Authz = nil })},
 			manifest.Error, "without Authz or Anonymous"},
 		{"partner without authz", []manifest.Operation{op("a.get", "query", func(o *manifest.Operation) {

@@ -108,6 +108,46 @@ type Authorizer interface {
 	Check(ctx context.Context, req CheckRequest) (Decision, error)
 }
 
+// CheckItem は、まとめて判定するときの1件。主体は全件で共通。
+type CheckItem struct {
+	Action       string
+	ResourceType string
+	ResourceID   string
+}
+
+// BatchAuthorizer は、同じ主体の複数の判定をまとめて行える Authorizer。
+type BatchAuthorizer interface {
+	Authorizer
+	// BatchCheck は items と同じ順・同じ件数の結果を返す。1件でも判定できなければエラーにする。
+	BatchCheck(ctx context.Context, p Principal, items []CheckItem) ([]Decision, error)
+}
+
+// BatchCheck は、a が BatchAuthorizer ならまとめて、そうでなければ1件ずつ判定する。結果の件数が合わなければエラー。
+func BatchCheck(ctx context.Context, a Authorizer, p Principal, items []CheckItem) ([]Decision, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	if b, ok := a.(BatchAuthorizer); ok {
+		ds, err := b.BatchCheck(ctx, p, items)
+		if err != nil {
+			return nil, err
+		}
+		if len(ds) != len(items) {
+			return nil, fmt.Errorf("batch check: %d results for %d checks", len(ds), len(items))
+		}
+		return ds, nil
+	}
+	ds := make([]Decision, len(items))
+	for i, it := range items {
+		d, err := a.Check(ctx, CheckRequest{Principal: p, Action: it.Action, ResourceType: it.ResourceType, ResourceID: it.ResourceID})
+		if err != nil {
+			return nil, err
+		}
+		ds[i] = d
+	}
+	return ds, nil
+}
+
 // RateLimiter はレートリミットを数える。既定は runtime のプロセス内の実装。複数のプロセスで数えるなら、共有の保存先の実装を渡す。
 type RateLimiter interface {
 	// Allow は key の呼び出しを1回数え、許すか、許さないならもう一度呼べるまでの時間を返す。

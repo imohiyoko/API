@@ -1,0 +1,110 @@
+package runtime
+
+import (
+	"context"
+
+	"github.com/imohiyoko/API/define"
+	"github.com/imohiyoko/API/manifest"
+	"github.com/imohiyoko/API/port"
+)
+
+// authorize は操作の認可（Authz）を判定し、主体に見せない出力のフィールドの権限を返す。
+//
+// フィールドの権限は、操作の認可と一緒にハンドラーの前で判定する。後で判定すると、変更を済ませた Command が、判定の失敗で
+// unavailable になってしまう。iam への問い合わせも1回で済む。
+func (c *opCall) authorize(ctx context.Context, principal *port.Principal, in any) (withheld map[string]bool, err error) {
+	if principal == nil {
+		// Anonymous の操作のトークンの無い呼び出し。権限の要るフィールドはどれも見せない。
+		return c.withheld(nil), nil
+	}
+	var items []port.CheckItem
+	a := c.spec.Authz
+	if a != nil {
+		item := port.CheckItem{Action: a.Action, ResourceType: a.ResourceType}
+		if a.ResourceField != "" {
+			item.ResourceID = c.op.ResourceID(in, a.ResourceField)
+		}
+		if len(c.fieldActions) == 0 {
+			d, err := c.cfg.Authorizer.Check(ctx, port.CheckRequest{Principal: *principal, Action: item.Action, ResourceType: item.ResourceType, ResourceID: item.ResourceID})
+			if err != nil {
+				return nil, c.unavailable("authorize", err)
+			}
+			return nil, denied(d)
+		}
+		items = append(items, item)
+	}
+	for _, f := range c.fieldActions {
+		items = append(items, port.CheckItem{Action: f})
+	}
+	ds, err := port.BatchCheck(ctx, c.cfg.Authorizer, *principal, items)
+	if err != nil {
+		return nil, c.unavailable("authorize", err)
+	}
+	if a != nil {
+		if err := denied(ds[0]); err != nil {
+			return nil, err
+		}
+		ds = ds[1:]
+	}
+	return c.withheld(ds), nil
+}
+
+// denied は、拒否なら permission_denied。
+func denied(d port.Decision) error {
+	if d.Allowed {
+		return nil
+	}
+	return &define.Error{Code: define.CodePermissionDenied, Reasons: d.Reasons}
+}
+
+// withheld は、許されなかったフィールドの権限。ds は fieldActions と同じ順。nil ならすべて許されなかったものとする。
+func (c *opCall) withheld(ds []port.Decision) map[string]bool {
+	out := map[string]bool{}
+	for i, a := range c.fieldActions {
+		if ds == nil || !ds[i].Allowed {
+			out[a] = true
+		}
+	}
+	return out
+}
+
+// withhold は、define.Encode の結果から、denied の権限が要るフィールドを落とす。型はマニフェストの出力から取るので、
+// Go の定義にもサイドカーの本体の出力にも同じに効く。
+func withhold(v any, s manifest.Schema, denied map[string]bool) {
+	switch v := v.(type) {
+	case map[string]any:
+		for _, f := range s.Fields {
+			if denied[f.Authz] {
+				delete(v, f.Name)
+				continue
+			}
+			withhold(v[f.Name], f.Schema, denied)
+		}
+	case []any:
+		if s.Items == nil {
+			return
+		}
+		for _, e := range v {
+			withhold(e, *s.Items, denied)
+		}
+	}
+}
+
+// handlerAuthorizer は、ハンドラーの中の判定（define.Can など）に渡す Authorizer。失敗を Logger に残し、unavailable にする。
+type handlerAuthorizer struct{ c *opCall }
+
+func (h handlerAuthorizer) Check(ctx context.Context, r port.CheckRequest) (port.Decision, error) {
+	d, err := h.c.cfg.Authorizer.Check(ctx, r)
+	if err != nil {
+		return port.Decision{}, h.c.unavailable("authorize", err)
+	}
+	return d, nil
+}
+
+func (h handlerAuthorizer) BatchCheck(ctx context.Context, p port.Principal, items []port.CheckItem) ([]port.Decision, error) {
+	ds, err := port.BatchCheck(ctx, h.c.cfg.Authorizer, p, items)
+	if err != nil {
+		return nil, h.c.unavailable("authorize", err)
+	}
+	return ds, nil
+}

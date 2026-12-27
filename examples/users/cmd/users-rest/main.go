@@ -19,7 +19,7 @@ import (
 )
 
 func main() {
-	authn, authz := memory.DevTokens("users:read", "users:list", "users:create", "users:delete")
+	authn, authz := memory.DevTokens(users.Actions...)
 	srv, err := runtime.Build(users.Registry(&users.Store{}), runtime.Config{Authenticator: authn, Authorizer: authz})
 	if err != nil {
 		log.Fatal(err)

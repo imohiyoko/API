@@ -52,7 +52,9 @@ type Config struct {
 	// トークンのスコープ（リソースごとに iam に登録する OAuth のスコープ）は接頭辞を付けずに比べる。
 	PermissionCatalog string
 	// CacheTTL はイントロスペクションの結果を持つ時間。iam の session.validity_max_delay（既定30秒）以下にする。0 なら30秒。
-	CacheTTL   time.Duration
+	CacheTTL time.Duration
+	// BatchMax は、authz:batch-check の1回の件数。iam の authz.batch_check_max（既定100）以下にする。0 なら100。
+	BatchMax   int
 	HTTPClient *http.Client
 	// Now は時刻（テスト用）。nil なら time.Now。
 	Now func() time.Time
@@ -137,6 +139,12 @@ func New(cfg Config) (*Client, error) {
 	}
 	if cfg.CacheTTL == 0 {
 		cfg.CacheTTL = 30 * time.Second
+	}
+	if cfg.BatchMax < 0 {
+		return nil, errors.New("iam: BatchMax must not be negative")
+	}
+	if cfg.BatchMax == 0 {
+		cfg.BatchMax = 100
 	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 5 * time.Second}
@@ -321,8 +329,8 @@ type checkResult struct {
 // Check は port.Authorizer の実装。主体のアクセストークンを渡し、認証の文脈は iam に組み立てさせる（attested）。
 // サービスアカウントのトークンがスコープで操作を限っていれば、先にそれを確かめる（足りなければ iam を呼ばない）。
 func (c *Client) Check(ctx context.Context, r port.CheckRequest) (port.Decision, error) {
-	if r.Principal.Type == port.PrincipalServiceAccount && len(r.Principal.Scopes) > 0 && !slices.Contains(r.Principal.Scopes, r.Action) {
-		return port.Decision{Allowed: false, Reasons: []string{"scope_missing"}}, nil
+	if !scoped(r.Principal, r.Action) {
+		return scopeMissing(), nil
 	}
 	body, err := json.Marshal(checkRequest{
 		PrincipalType: r.Principal.Type,
@@ -341,11 +349,81 @@ func (c *Client) Check(ctx context.Context, r port.CheckRequest) (port.Decision,
 		var se *statusError
 		// 主体か Org が無ければ 404（iam の仕様）。拒否として扱う。
 		if errors.As(err, &se) && se.status == http.StatusNotFound {
-			return port.Decision{Allowed: false, Reasons: []string{"not_found"}}, nil
+			return notFound(), nil
 		}
 		return port.Decision{}, fmt.Errorf("iam: authz:check: %w", err)
 	}
-	return port.Decision{Allowed: res.Allowed, Reasons: append(res.Reasons, res.Unmet...)}, nil
+	return res.decision(), nil
+}
+
+func (r checkResult) decision() port.Decision {
+	return port.Decision{Allowed: r.Allowed, Reasons: append(r.Reasons, r.Unmet...)}
+}
+
+// scoped は、サービスアカウントのトークンのスコープ（あれば）が操作を許しているか。
+func scoped(p port.Principal, action string) bool {
+	return p.Type != port.PrincipalServiceAccount || len(p.Scopes) == 0 || slices.Contains(p.Scopes, action)
+}
+
+func scopeMissing() port.Decision { return port.Decision{Reasons: []string{"scope_missing"}} }
+
+func notFound() port.Decision { return port.Decision{Reasons: []string{"not_found"}} }
+
+type batchCheckRequest struct {
+	PrincipalType string      `json:"principal_type"`
+	PrincipalID   string      `json:"principal_id"`
+	OrgID         string      `json:"org_id,omitempty"`
+	AccessToken   string      `json:"access_token,omitempty"`
+	Checks        []batchItem `json:"checks"`
+}
+
+type batchItem struct {
+	Action       string `json:"action"`
+	ResourceType string `json:"resource_type,omitempty"`
+	ResourceID   string `json:"resource_id,omitempty"`
+}
+
+// BatchCheck は port.BatchAuthorizer の実装。iam の authz:batch-check を BatchMax 件ごとに1回呼ぶ。1回でも失敗すれば全体をエラーにする。
+func (c *Client) BatchCheck(ctx context.Context, p port.Principal, items []port.CheckItem) ([]port.Decision, error) {
+	out := make([]port.Decision, len(items))
+	var ask []int // iam に聞く項目の位置
+	for i, it := range items {
+		if scoped(p, it.Action) {
+			ask = append(ask, i)
+		} else {
+			out[i] = scopeMissing()
+		}
+	}
+	for chunk := range slices.Chunk(ask, c.cfg.BatchMax) {
+		req := batchCheckRequest{PrincipalType: p.Type, PrincipalID: p.ID, OrgID: p.OrgID, AccessToken: p.Token, Checks: make([]batchItem, len(chunk))}
+		for j, i := range chunk {
+			req.Checks[j] = batchItem{Action: Permission(c.cfg.PermissionCatalog, items[i].Action), ResourceType: items[i].ResourceType, ResourceID: items[i].ResourceID}
+		}
+		body, err := json.Marshal(req)
+		if err != nil {
+			return nil, err
+		}
+		var res struct {
+			Results []checkResult `json:"results"`
+		}
+		if err := c.admin(ctx, "/v1/admin/authz:batch-check", body, &res); err != nil {
+			var se *statusError
+			if errors.As(err, &se) && se.status == http.StatusNotFound {
+				for _, i := range chunk {
+					out[i] = notFound()
+				}
+				continue
+			}
+			return nil, fmt.Errorf("iam: authz:batch-check: %w", err)
+		}
+		if len(res.Results) != len(chunk) {
+			return nil, fmt.Errorf("iam: authz:batch-check: %d results for %d checks", len(res.Results), len(chunk))
+		}
+		for j, i := range chunk {
+			out[i] = res.Results[j].decision()
+		}
+	}
+	return out, nil
 }
 
 // admin は管理 API を呼ぶ。AdminTokenSource のトークンが拒まれたら（失効など）、取り直して1度だけ呼び直す。

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -216,5 +217,88 @@ func TestPermissionCatalog(t *testing.T) {
 		if _, err := iam.New(cfg); err == nil {
 			t.Errorf("%q: want an error", bad)
 		}
+	}
+}
+
+// batchIAM は authz:batch-check を真似る。上限を超えた件数は iam と同じく 400。r1 で始まるリソースだけを許す。
+func batchIAM(t *testing.T, calls *atomic.Int32, limit int) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var req struct {
+			PrincipalType string              `json:"principal_type"`
+			PrincipalID   string              `json:"principal_id"`
+			OrgID         string              `json:"org_id"`
+			AccessToken   string              `json:"access_token"`
+			Checks        []map[string]string `json:"checks"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch {
+		case r.URL.Path != "/v1/admin/authz:batch-check" || req.OrgID != "org_1" || req.AccessToken != "tok" || len(req.Checks) == 0 || len(req.Checks) > limit:
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		case req.PrincipalID == "usr_missing":
+			w.WriteHeader(http.StatusNotFound)
+			return
+		case req.PrincipalID == "usr_short":
+			_, _ = w.Write([]byte(`{"results":[]}`))
+			return
+		}
+		results := []map[string]any{}
+		for _, c := range req.Checks {
+			ok := c["action"] == "users-api.deals:read" && c["resource_type"] == "deal" && strings.HasPrefix(c["resource_id"], "r1")
+			results = append(results, map[string]any{"allowed": ok, "unmet": []string{"x"}})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestBatchCheck(t *testing.T) {
+	var calls atomic.Int32
+	srv := batchIAM(t, &calls, 100)
+	c := newClient(t, srv.URL, nil)
+	ctx := context.Background()
+	p := port.Principal{Type: port.PrincipalUser, ID: "usr_1", OrgID: "org_1", Token: "tok"}
+	items := make([]port.CheckItem, 250)
+	for i := range items {
+		items[i] = port.CheckItem{Action: "deals:read", ResourceType: "deal", ResourceID: fmt.Sprintf("r%d", i)}
+	}
+	ds, err := port.BatchCheck(ctx, c, p, items)
+	if err != nil || len(ds) != 250 {
+		t.Fatalf("%d %v", len(ds), err)
+	}
+	for i, d := range ds {
+		if d.Allowed != strings.HasPrefix(items[i].ResourceID, "r1") {
+			t.Fatalf("%s: %+v", items[i].ResourceID, d)
+		}
+	}
+	if calls.Load() != 3 {
+		t.Errorf("want one request per 100 checks, got %d", calls.Load())
+	}
+
+	// スコープに無い操作は iam に聞かずに拒む。ほかの項目の結果とずれない。
+	calls.Store(0)
+	sa := port.Principal{Type: port.PrincipalServiceAccount, ID: "sva_1", OrgID: "org_1", Token: "tok", Scopes: []string{"deals:read"}}
+	mixed := []port.CheckItem{{Action: "deals:edit"}, items[1], {Action: "deals:edit"}, items[2]}
+	ds, err = c.BatchCheck(ctx, sa, mixed)
+	if err != nil || ds[0].Allowed || ds[0].Reasons[0] != "scope_missing" || !ds[1].Allowed || ds[2].Allowed || ds[3].Allowed || ds[3].Reasons[0] != "x" || calls.Load() != 1 {
+		t.Errorf("mixed: %+v %v (%d calls)", ds, err, calls.Load())
+	}
+
+	p.ID = "usr_missing"
+	if ds, err = c.BatchCheck(ctx, p, items[:2]); err != nil || ds[1].Allowed || ds[1].Reasons[0] != "not_found" {
+		t.Errorf("missing principal: %+v %v", ds, err)
+	}
+	p.ID = "usr_short"
+	if _, err = c.BatchCheck(ctx, p, items[:2]); err == nil {
+		t.Error("a wrong number of results must be an error")
+	}
+	// iam の上限の方が小さければ、許可にせずエラーにする。
+	small := batchIAM(t, &calls, 10)
+	p.ID = "usr_1"
+	if _, err = newClient(t, small.URL, nil).BatchCheck(ctx, p, items[:20]); err == nil {
+		t.Error("over the limit of iam: want an error")
 	}
 }

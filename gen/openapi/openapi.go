@@ -165,8 +165,12 @@ func schema(s manifest.Schema, visible func(string) bool) obj {
 			if !visible(f.Min) {
 				continue
 			}
-			props[f.Name] = schema(f.Schema, visible)
-			if !f.Optional {
+			fs := schema(f.Schema, visible)
+			if f.Authz != "" {
+				fs["description"] = manifest.WithheldNote
+			}
+			props[f.Name] = fs
+			if !f.Optional && f.Authz == "" {
 				required = append(required, f.Name)
 			}
 		}

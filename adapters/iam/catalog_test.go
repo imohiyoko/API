@@ -13,15 +13,19 @@ func TestCatalogFromManifest(t *testing.T) {
 		{Name: "users.get", Authz: &manifest.Authz{Action: "users:read"}},
 		{Name: "users.search", Authz: &manifest.Authz{Action: "users:read"}},
 		{Name: "users.delete", Authz: &manifest.Authz{Action: "users:delete"}},
+		{Name: "users.list", Anonymous: true, Checks: []string{"users:view"}, Output: manifest.Schema{Type: "array", Items: &manifest.Schema{Type: "object",
+			Fields: []manifest.Field{{Name: "note", Authz: "users:notes", Schema: manifest.Schema{Type: "string"}}}}}},
 		{Name: "health", Anonymous: true},
 	}}
 	c, err := iam.CatalogFromManifest(m, "users-api", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Prefix != "users-api" || c.DisplayName != "users" || len(c.Permissions) != 2 ||
+	if c.Prefix != "users-api" || c.DisplayName != "users" || len(c.Permissions) != 4 ||
 		c.Permissions[0] != (iam.CatalogPermission{Name: "users-api.users:delete", Description: "users.delete"}) ||
-		c.Permissions[1] != (iam.CatalogPermission{Name: "users-api.users:read", Description: "users.get, users.search"}) {
+		c.Permissions[2] != (iam.CatalogPermission{Name: "users-api.users:read", Description: "users.get, users.search"}) ||
+		c.Permissions[1] != (iam.CatalogPermission{Name: "users-api.users:notes", Description: "users.list"}) ||
+		c.Permissions[3] != (iam.CatalogPermission{Name: "users-api.users:view", Description: "users.list"}) {
 		t.Fatalf("got %+v", c)
 	}
 	b, err := iam.MarshalCatalog(c)
