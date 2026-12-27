@@ -13,6 +13,7 @@ import (
 	"github.com/imohiyoko/API/manifest"
 	"github.com/imohiyoko/API/port"
 	"github.com/imohiyoko/imohiyoko-go/audit"
+	"github.com/imohiyoko/imohiyoko-go/usage"
 )
 
 // Disclosure はエラーをどこまで見せるか（design.md 4.1）。
@@ -76,6 +77,10 @@ type Config struct {
 	// AuditRequired は、操作ログを出せなかった呼び出しを internal で失敗させるか。ハンドラーはもう動いているので、
 	// Command の変更は取り消されない（Query の出力は返らない）。false なら Logger に残して、結果を返す。
 	AuditRequired bool
+	// Usage は呼び出しのまとめ（imohiyoko-go の usage）。どのプロトコルの呼び出しでも、トークンを確かめた呼び出しを
+	// 主体・操作（UsageOperation）・連携先・UA の種類・接続元の範囲ごとに数える（ADR 0015）。nil なら数えない。
+	// 使い方の変化の検知（usage/baseline）は、Counter の出力先で行う。
+	Usage *usage.Counter
 }
 
 // Server は公開範囲ごとの口を持つ。

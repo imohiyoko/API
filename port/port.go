@@ -24,6 +24,8 @@ type Principal struct {
 	OrgID string
 	// SID はログインの系列（iam の sid）。無ければ空。
 	SID string
+	// ClientID はトークンを受け取った連携先（イントロスペクションの client_id）。呼び出しのまとめに使う。無ければ空。
+	ClientID string
 	// Audiences はトークンの対象（イントロスペクションの aud）。公開範囲の Resource と照らす（design.md 6.1）。
 	Audiences []string
 	// Scopes はトークンのスコープ。

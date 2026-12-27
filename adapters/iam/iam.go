@@ -226,7 +226,7 @@ func (r introspection) principal(token string) (p port.Principal, ok bool) {
 	if len(r.Cnf) > 0 && string(r.Cnf) != "null" {
 		return p, false
 	}
-	p = port.Principal{Type: port.PrincipalUser, ID: r.Sub, OrgID: r.OrgID, SID: r.SID, Token: token,
+	p = port.Principal{Type: port.PrincipalUser, ID: r.Sub, OrgID: r.OrgID, SID: r.SID, ClientID: r.ClientID, Token: token,
 		Audiences: []string(r.Aud), Scopes: strings.Fields(r.Scope)}
 	sa := strings.HasPrefix(r.Sub, serviceAccountPrefix)
 	switch r.PrincipalType {
