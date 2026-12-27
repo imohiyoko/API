@@ -67,6 +67,15 @@ func Generate(m *manifest.Manifest, audience string, info Info) ([]byte, error) 
 						"error":   obj{"type": "string"},
 						"message": obj{"type": "string"},
 						"reasons": obj{"type": "array", "items": obj{"type": "string"}},
+						"step_up": obj{
+							"type":                 "object",
+							"description":          "The authentication required to retry (RFC 9470), when error is insufficient_user_authentication.",
+							"additionalProperties": false,
+							"properties": obj{
+								"acr_values": obj{"type": "string"},
+								"max_age":    obj{"type": "integer"},
+							},
+						},
 					},
 				},
 			},

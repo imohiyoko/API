@@ -127,6 +127,15 @@
 - [x] 複数の Org に所属する人が、契約のある Org でだけ使えるテストが通る（`runtime/entitlement_test.go`）
 - [x] iam に届かないとき、`stale_if_error` の間だけ前の結果を使うテストが通る（`adapters/iam/entitlements_test.go`）
 
+## M3.10 再認証の案内
+
+**ゴール**：権限が無いことと、認証をやり直せばできることを、画面が区別できる（ADR 0014、#20）。
+
+### 完了条件
+
+- [x] 権限が無い拒否と、認証が足りない拒否が、public の口でも区別できるテストが通る（`runtime/stepup_test.go`）
+- [x] iam を起動した E2E で、認証をやり直すと同じ操作が通る（`scripts/e2e-iam.sh`、CI）
+
 ## M4 GraphQL
 
 - SDL の生成と実行。フィールドの公開範囲の絞り込み

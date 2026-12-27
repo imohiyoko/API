@@ -49,12 +49,12 @@ func (c *opCall) authorize(ctx context.Context, principal *port.Principal, in an
 	return c.withheld(ds), nil
 }
 
-// denied は、拒否なら permission_denied。
+// denied は、拒否ならそのエラー（define.Denied）。
 func denied(d port.Decision) error {
 	if d.Allowed {
 		return nil
 	}
-	return &define.Error{Code: define.CodePermissionDenied, Reasons: d.Reasons}
+	return define.Denied(d)
 }
 
 // withheld は、許されなかったフィールドの権限。ds は fieldActions と同じ順。nil ならすべて許されなかったものとする。

@@ -302,3 +302,31 @@ func TestBatchCheck(t *testing.T) {
 		t.Error("over the limit of iam: want an error")
 	}
 }
+
+// iam の step_up（ADR 0093）は、ユーザーにだけ載せる。
+func TestStepUp(t *testing.T) {
+	const denied = `{"allowed":false,"unmet":["condition.auth_age"],"step_up":{"acr_values":"urn:iam:aal2","max_age":300}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ":batch-check") {
+			_, _ = w.Write([]byte(`{"results":[` + denied + `]}`))
+			return
+		}
+		_, _ = w.Write([]byte(denied))
+	}))
+	defer srv.Close()
+	c := newClient(t, srv.URL, nil)
+	for typ, want := range map[string]bool{port.PrincipalUser: true, port.PrincipalServiceAccount: false} {
+		p := port.Principal{Type: typ, ID: "x"}
+		d, err := c.Check(context.Background(), port.CheckRequest{Principal: p, Action: "pay:read"})
+		if err != nil || d.Allowed || (d.StepUp != nil) != want {
+			t.Fatalf("%s: %+v %v", typ, d, err)
+		}
+		ds, err := c.BatchCheck(context.Background(), p, []port.CheckItem{{Action: "pay:read"}})
+		if err != nil || (ds[0].StepUp != nil) != want {
+			t.Fatalf("%s: %+v %v", typ, ds, err)
+		}
+		if want && *d.StepUp != (port.StepUp{ACRValues: "urn:iam:aal2", MaxAge: 5 * time.Minute}) {
+			t.Errorf("got %+v", d.StepUp)
+		}
+	}
+}

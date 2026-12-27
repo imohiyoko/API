@@ -35,7 +35,8 @@ func Can(ctx context.Context, action string, on ...port.CheckItem) (bool, error)
 	return d.Allowed, err
 }
 
-// Require は Can と同じ判定をし、許されなければ permission_denied（主体が無ければ unauthenticated）のエラーを返す。
+// Require は Can と同じ判定をし、許されなければ permission_denied（主体が無ければ unauthenticated、認証をやり直せば
+// 通るなら insufficient_user_authentication）のエラーを返す。
 func Require(ctx context.Context, action string, on ...port.CheckItem) error {
 	d, anonymous, err := decide(ctx, action, on)
 	switch {
@@ -46,7 +47,7 @@ func Require(ctx context.Context, action string, on ...port.CheckItem) error {
 	case anonymous:
 		return &Error{Code: CodeUnauthenticated}
 	}
-	return &Error{Code: CodePermissionDenied, Reasons: d.Reasons}
+	return Denied(d)
 }
 
 // CanAll は、いまの主体が action を行えるかを、対象ごとに返す（on と同じ順）。一覧の行の絞り込みや、行ごとの「編集できるか」に使う。

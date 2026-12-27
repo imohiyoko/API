@@ -46,11 +46,15 @@ def token(client_id, secret, form):
     return json.load(send("/oauth2/token", urllib.parse.urlencode(form).encode(), {"Authorization": "Basic " + basic}))
 
 
-def login_code():
+def login_codes():
+    with open(log, encoding="utf-8") as f:
+        return re.findall(r'"to":"alice@example\.com","code":"(\d+)"', f.read())
+
+
+def login_code(before):
     for _ in range(100):
-        with open(log, encoding="utf-8") as f:
-            found = re.findall(r'"to":"alice@example\.com","code":"(\d+)"', f.read())
-        if found:
+        found = login_codes()
+        if len(found) > before:  # 前のログインのコードを使わない
             return found[-1]
         time.sleep(0.1)
     sys.exit("FAIL: no login code in the iam log")
@@ -63,8 +67,9 @@ query = urllib.parse.urlencode({"client_id": web_id, "response_type": "code", "s
 to_login = send("/oauth2/authorize?" + query).headers["Location"]
 resume = urllib.parse.parse_qs(urllib.parse.urlparse(to_login).query)["return_to"][0]
 
+sent = len(login_codes())
 flow = post_json("/v1/login/email:start", {"email": "alice@example.com"})
-session = post_json("/v1/login/email:verify", {"flow_id": flow["flow_id"], "code": login_code(), "return_token": True})
+session = post_json("/v1/login/email:verify", {"flow_id": flow["flow_id"], "code": login_code(sent), "return_token": True})
 back = send(resume, headers={"Cookie": "__Host-iam_session=" + session["token"]}).headers["Location"]
 code = urllib.parse.parse_qs(urllib.parse.urlparse(back).query)["code"][0]
 web = token(web_id, web_secret, {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "code_verifier": verifier})

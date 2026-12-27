@@ -27,6 +27,19 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "step_up": {
+            "additionalProperties": false,
+            "description": "The authentication required to retry (RFC 9470), when error is insufficient_user_authentication.",
+            "properties": {
+              "acr_values": {
+                "type": "string"
+              },
+              "max_age": {
+                "type": "integer"
+              }
+            },
+            "type": "object"
           }
         },
         "required": [

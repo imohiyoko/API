@@ -139,7 +139,7 @@ func (c *opCall) unavailable(step string, err error) error {
 func (c *opCall) public(err error) *define.Error {
 	e := c.failure(err)
 	msg, reasons := c.disclose(e)
-	return &define.Error{Code: e.Code, Message: msg, Reasons: reasons, RetryAfter: e.RetryAfter, ShowReasons: e.ShowReasons}
+	return &define.Error{Code: e.Code, Message: msg, Reasons: reasons, RetryAfter: e.RetryAfter, ShowReasons: e.ShowReasons, StepUp: e.StepUp}
 }
 
 // failure はエラーを define.Error にする。それ以外のエラーは internal にして、中身はログにだけ出す。
