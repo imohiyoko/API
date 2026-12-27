@@ -4,6 +4,8 @@
 #   - 口ごとのリソース（aud）で、ほかの口に向けたトークンを拒む
 #   - Org に属するサービスアカウントは partner の口を呼べ、属さないものは呼べない
 #   - 管理 API 向けの API キーは受けない
+#   - 判定を問い合わせるトークンは client credentials で取る（IAM_ADMIN_CLIENT_ID・IAM_ADMIN_CLIENT_SECRET）
+#   - internal の口は、Token Exchange で替えたユーザーのトークンだけを受け、直接持ち込まれたものを拒む（IAM_DELEGATED_USERS）
 # 使い方：scripts/e2e-iam.sh
 #   IAM_SRC に iam のソースのディレクトリを渡せばそれを使う。無ければ IAM_REF（既定は下の固定のコミット）を clone する。
 set -euo pipefail
@@ -37,13 +39,13 @@ ephemeral: { driver: memory }
 keystore: { driver: file, path: "$work/keys.json" }
 event_sink: { driver: stdout }
 notifier: { driver: dev }
-features: [service_accounts, resource_indicators, org]
+features: [service_accounts, resource_indicators, org, token_exchange]
 YAML
 
 cd "$work"
 ./iam keys generate -out keys.json >/dev/null
 ./iam migrate -config iam.yaml >/dev/null
-for f in service_accounts resource_indicators org; do ./iam features enable -config iam.yaml "$f" >/dev/null 2>&1; done
+for f in service_accounts resource_indicators org token_exchange; do ./iam features enable -config iam.yaml "$f" >/dev/null 2>&1; done
 owner=$(./iam service-account create -config iam.yaml -name e2e-owner -role realm:owner 2>/dev/null | grep '^sac_')
 ./iam serve -config iam.yaml >iam.log 2>&1 &
 iam_pid=$!
@@ -86,9 +88,8 @@ org=$(adm /v1/admin/orgs "{\"name\":\"partner\",\"owner_id\":\"$owner_user\"}" |
 adm /v1/admin/permission-catalogs "$(cat catalog.json)" >/dev/null
 # 判定を問い合わせるサービスアカウントには、このカタログの authz:check だけを渡す（realm 全体の判定はさせない）。
 checker_role=$(adm /v1/admin/roles '{"name":"users-api-checker","permissions":["authz:check"]}' | json '["id"]')
-read -r checker_id _ < <(service_account users-api-checker)
+read -r checker_id checker_secret < <(service_account users-api-checker)
 adm /v1/admin/role-bindings "{\"role\":\"$checker_role\",\"principal_type\":\"service_account\",\"principal_id\":\"$checker_id\",\"resource_type\":\"permission_catalog\",\"resource_id\":\"users-api\"}" >/dev/null
-checker_key=$(adm "/v1/admin/service-accounts/$checker_id/credentials" '{"type":"api_key"}' | json '["secret"]')
 editor=$(adm /v1/admin/roles '{"name":"users-editor","permissions":["users-api.users:read","users-api.users:list","users-api.users:create","users-api.users:delete"]}' | json '["id"]')
 reader=$(adm /v1/admin/roles '{"name":"users-reader","permissions":["users-api.users:read","users-api.users:list"]}' | json '["id"]')
 read -r internal_id internal_secret < <(service_account internal-caller)
@@ -115,9 +116,21 @@ public_read=$(token "$public_id" "$public_secret" https://users.example "users:r
 partner_read=$(token "$partner_id" "$partner_secret" https://users.partner "users:read")
 no_org_partner=$(token "$internal_id" "$internal_secret" https://users.partner "users:read")
 
+# 利用者の代わりに呼ぶ（Token Exchange。iam の ADR 0099）：利用者は web にログインし、サービス gateway がそのトークンを internal の口向けに替える。
+oidc_client() { # name redirect-uri
+  adm /v1/admin/clients "{\"name\":\"$1\",\"redirect_uris\":[\"$2\"],\"token_endpoint_auth_method\":\"client_secret\"}" | json '["client_id"] + " " + json.loads(s)["client_secret"]'
+}
+read -r web_id web_secret < <(oidc_client web https://web.example/cb)
+read -r gateway_id gateway_secret < <(oidc_client gateway https://gateway.example/cb)
+curl -sS --fail-with-body -X PUT -H "Authorization: Bearer $owner" -H 'Content-Type: application/json' "$admin/v1/admin/clients/$gateway_id/token-exchange" \
+  -d "{\"audiences\":[\"https://users.internal\"],\"subject_clients\":[\"$web_id\"]}" >/dev/null
+delegation=$(python3 "$root/scripts/e2e_delegation.py" "$public" "$work/iam.log" "$web_id" "$web_secret" "$gateway_id" "$gateway_secret" https://users.internal)
+read -r alice_id alice_web alice_delegated <<<"$delegation"
+adm /v1/admin/role-bindings "{\"role\":\"$reader\",\"principal_type\":\"user\",\"principal_id\":\"$alice_id\"}" >/dev/null
+
 IAM_PUBLIC_URL=$public IAM_ADMIN_URL=$admin \
   IAM_CLIENT_ID=$client_id IAM_CLIENT_SECRET=$(json '["client_secret"]' <<<"$client") \
-  IAM_ADMIN_TOKEN=$checker_key IAM_PERMISSION_CATALOG=users-api IAM_RESOURCE_INTERNAL=https://users.internal IAM_RESOURCE_PARTNER=https://users.partner IAM_RESOURCE_PUBLIC=https://users.example \
+  IAM_ADMIN_CLIENT_ID=$checker_id IAM_ADMIN_CLIENT_SECRET=$checker_secret IAM_DELEGATED_USERS=internal IAM_PERMISSION_CATALOG=users-api IAM_RESOURCE_INTERNAL=https://users.internal IAM_RESOURCE_PARTNER=https://users.partner IAM_RESOURCE_PUBLIC=https://users.example \
   ./users serve >users.log 2>&1 &
 api_pid=$!
 # HTTP の口は別の goroutine で待ち受けるので、ログではなく3つの口すべてに繋がるまで待つ。
@@ -158,5 +171,8 @@ expect "internal token on public" 401 GET "$pub/users/usr_1" "$internal_all"
 expect "get on public" 200 GET "$pub/users/usr_1" "$public_read"
 expect "admin API key is not accepted" 401 GET "$internal/users/usr_1" "$owner"
 expect "unknown token" 401 GET "$internal/users/usr_1" "sat_nope.nope"
+expect "a service calling for a user" 200 GET "$internal/users/usr_1" "$alice_delegated"
+expect "a service calling for a user without the role" 403 DELETE "$internal/users/usr_1" "$alice_delegated"
+expect "a user's own token on internal" 401 GET "$internal/users/usr_1" "$alice_web"
 expect "delete with users:delete" 200 DELETE "$internal/users/usr_1" "$internal_all"
 cd "$root"

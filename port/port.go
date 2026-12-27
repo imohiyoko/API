@@ -28,21 +28,56 @@ type Principal struct {
 	Audiences []string
 	// Scopes はトークンのスコープ。
 	Scopes []string
+	// Actor は、主体の代わりに呼んだ行為者（イントロスペクションの act。RFC 8693）。主体が自分で呼んだなら nil。
+	Actor *Actor
+	// Impersonation は、運営者が主体になりすました呼び出し（代理ログイン）か。運営者は Actor。主体の委任ではないので、
+	// 危ない操作や項目を止める判断に使う。
+	Impersonation bool
+	// ImpersonationRequest は、なりすましを許した依頼の ID（iam の impersonation_request）。
+	ImpersonationRequest string
 	// Token は認証に使ったトークン。認可で iam に認証の文脈を組み立てさせるために渡す（design.md 6章）。ログに出さない。
 	Token string `json:"-"`
 }
 
+// Actor は主体の代わりに呼んだ行為者。
+type Actor struct {
+	// ID は行為者の公開 ID。サービスなら連携先の client_id（cli_…）、人ならユーザーの公開 ID。
+	ID string
+	// ClientID は、行為者が人のときに使った連携先。無ければ空。
+	ClientID string
+	// Actor は、その前の行為者（サービスを順に経由したとき）。無ければ nil。
+	Actor *Actor
+}
+
+// String は行為者を、今のものから順に > でつないで返す。
+func (a *Actor) String() string {
+	if a == nil {
+		return ""
+	}
+	if a.Actor == nil {
+		return a.ID
+	}
+	return a.ID + ">" + a.Actor.String()
+}
+
 // String は Token を伏せた表現を返す（%v や %+v でトークンを出さない）。
 func (p Principal) String() string {
-	return fmt.Sprintf("{Type:%s ID:%s OrgID:%s SID:%s}", p.Type, p.ID, p.OrgID, p.SID)
+	return fmt.Sprintf("{Type:%s ID:%s OrgID:%s SID:%s Actor:%s Impersonation:%t}", p.Type, p.ID, p.OrgID, p.SID, p.Actor, p.Impersonation)
 }
 
 // LogValue は slog に Token を出さない。
 func (p Principal) LogValue() slog.Value {
-	return slog.GroupValue(
+	attrs := []slog.Attr{
 		slog.String("type", p.Type), slog.String("id", p.ID),
 		slog.String("org_id", p.OrgID), slog.String("sid", p.SID),
-	)
+	}
+	if p.Actor != nil {
+		attrs = append(attrs, slog.String("actor", p.Actor.String()))
+	}
+	if p.Impersonation {
+		attrs = append(attrs, slog.Bool("impersonation", true), slog.String("impersonation_request", p.ImpersonationRequest))
+	}
+	return slog.GroupValue(attrs...)
 }
 
 // ErrUnauthenticated は、認証情報が無い・使えないことを表す。

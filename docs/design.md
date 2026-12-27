@@ -69,7 +69,7 @@ api -manifest api/manifest.yaml sidecar -upstream http://127.0.0.1:3000 \
 ```
 
 - マニフェスト（JSON か YAML）の操作を、ライブラリと同じ `runtime` で動かす。認証・認可・レートリミット・入力の検証・フィールドの絞り込み・エラーの開示・REST と gRPC はライブラリと同じ実装なので、挙動も同じ（`scripts/e2e-sidecar.sh` で、Node.js の本体と Go のライブラリの応答が一致することを確かめる）
-- 本体への要求は操作ごとに `POST {upstream}/{操作の名前}`、本文は `{"operation", "audience", "principal": {"type", "id", "org_id"} か null, "input"}`。`input` は検証済みで、要求を受けた公開範囲に見えるフィールドだけ。トークンは渡さない
+- 本体への要求は操作ごとに `POST {upstream}/{操作の名前}`、本文は `{"operation", "audience", "principal": {"type", "id", "org_id"} か null, "input"}`。主体には、該当すれば `sid`・`actor`（代わりに呼んだサービス）・`impersonation`・`impersonation_request` も載る。`input` は検証済みで、要求を受けた公開範囲に見えるフィールドだけ。トークンは渡さない
 - 本体の応答は、成功なら 200 で `{"output": …}`、失敗なら 4xx・5xx で `{"error": {"code", "message", "reasons"}}`（`code` は 3.2 のコード。知らないコード、`unauthenticated`（呼び出し元は認証済みなので、サイドカーと本体の間の設定の誤り）、壊れた応答、200 で `output` が無い応答は `internal`）。本体に届かなければ `unavailable`
 - 本体の出力はマニフェストの出力の型で確かめ、公開範囲に見えるフィールドだけを返す。マニフェストに無いフィールドや見せないフィールドを本体が返しても、呼び出し元には出ない。型が合わない・必須のフィールドが無ければ `internal`
 - 本体は、`API_SIDECAR_UPSTREAM_TOKEN` を `Authorization: Bearer` で受け取り、サイドカーからの要求だけを受ける（本体はループバックで待ち受ける）
@@ -174,6 +174,7 @@ API に出すフィールドには `api` タグを付ける。タグの無いフ
 - partner は、提携先を iam の Org として登録し、その Org のサービスアカウントで呼ぶ
 - 公開範囲ごとに別の契約ファイルを作る（`openapi/public.json` には public の操作とフィールドしか載らない）
 - 口ごとに受ける主体の種類を決める（`runtime.AudienceConfig`）。既定は internal・partner がサービスアカウントだけ（partner は Org に属するものだけ）、public がユーザーとサービスアカウント。受けない主体は 403（理由 `principal_not_allowed`）
+- internal の口でユーザーも受けるなら `WithDelegatedUsers`（6.2）。サービスが代わりに呼んだものだけを通す
 - 入力の誤り（`invalid_argument`）は、直し方が分かるように、どの公開範囲でもメッセージを見せる
 
 ### 4.2 既定は公開しない
@@ -358,7 +359,28 @@ iam を起動した E2E は `scripts/e2e-iam.sh`（CI）。
 | [iam#154](https://github.com/imohiyoko/iam/issues/154) | アクセストークンを対象の API に限る（RFC 8707） | 公開範囲をまたぐトークンの持ち込みを防ぐ | 使える（口の `Resource`。iam の側でも `introspection_clients` で限れる） |
 | [iam#195](https://github.com/imohiyoko/iam/issues/195) | iam 自身の権限と連携先の権限の名前空間を分ける | 操作の権限が iam の管理の権限と重ならない | 使える（iam の ADR 0121。権限のカタログ） |
 | [iam#190](https://github.com/imohiyoko/iam/issues/190) | サービスアカウントのトークンのイントロスペクションに `org_id` | partner（Org ごとの受け付けとレートリミット） | 使える |
-| 未起票 | トークン無しに、主体の ID で `authz:check` する（主体が無効なら拒む） | Webhook の配信時の認可（5.3）・厚いイベント | 依頼する |
+| ― | トークン無しに、主体の ID で `authz:check` する（主体が無効なら拒む） | Webhook の配信時の認可（5.3）・厚いイベント | 使える（`access_token` を省く。条件の付いた付与は満たさない扱いになる） |
+
+### 6.2 サービスからサービスへの呼び出し
+
+ADR 0010。呼ぶ側の部品は `adapters/iam` にある。
+
+- サービスとして呼ぶ：`iam.NewTokenSource`（client credentials。`Resource` に相手の口のリソース）と `iam.NewTransport`（相手の URL への要求にだけトークンを付ける `http.RoundTripper`）
+- 利用者の代わりに呼ぶ：`iam.NewExchanger` の `Exchange(ctx, principal.Token, resource)` で替えたトークンを、要求の `Authorization` に付ける。元のトークンが使えなければ `port.ErrUnauthenticated`
+
+```go
+src, _ := iam.NewTokenSource(iam.TokenSourceConfig{AdminURL: admin, ClientID: "sva_…", ClientSecret: secret, Resource: "https://users.internal"})
+tr, _ := iam.NewTransport(src, "https://users.internal:8090", nil)
+client := &http.Client{Transport: tr}
+```
+
+受ける側では、替えたトークンの主体は元の利用者（ID・Org・`sid`）のままで、`port.Principal.Actor` が呼んだサービス（iam の連携先）になる。認可は利用者の権限で判定する。運営者のなりすましは `Impersonation` が真で、`Actor` が運営者。危ない操作と項目を止めるかはハンドラーが決める。
+
+internal の口は既定でサービスアカウントだけを受ける。`AudienceConfig.WithDelegatedUsers`（環境変数では `IAM_DELEGATED_USERS=internal`）にすると、サービスが代わりに呼んだユーザーも受ける。直接持ち込まれたユーザーのトークンと、なりすましのトークンは 403（`delegation_required`）。`Resource` が要る。
+
+iam には、替えるサービスの連携先に交換の許可を置く（`PUT /v1/admin/clients/{id}/token-exchange`。`audiences` に相手のリソース、`subject_clients` に利用者がログインする連携先）。
+
+判定を問い合わせるトークンは、固定の `AdminToken` の代わりに `AdminTokenSource`（`IAM_ADMIN_CLIENT_ID`・`IAM_ADMIN_CLIENT_SECRET`）で取り直しながら使える。
 
 ## 7. 未決事項
 

@@ -84,6 +84,18 @@
 - [x] `define`・`manifest`・`runtime`・`port` が grpc・protobuf・yaml を import しないことを archtest で検査する
 - [x] 既存の gRPC・サイドカー・E2E が今と同じに通る
 
+## M3.6 サービス間の呼び出し
+
+**ゴール**：サービスが、自分として、または利用者の代わりに、ほかのサービスの internal の口を呼べる（ADR 0010、#17）。
+
+### 完了条件
+
+- [x] 期限が近いトークンを取り直し、同時の要求でも取得が1回になるテストが通る（`adapters/iam/token_test.go`）
+- [x] 決めた宛先以外にトークンを付けないテストが通る
+- [x] サービス経由の呼び出しで、受ける側の主体が元の利用者・Org・`sid` のままで、行為者が分かるテストが通る（`adapters/iam/token_test.go`、`sidecar/sidecar_test.go`）
+- [x] 直接持ち込まれた利用者のトークンを internal の口で拒むテストが通る（`runtime/delegation_test.go`）
+- [x] 実際の iam で、Token Exchange で替えたトークンの許可・拒否が通る（`scripts/e2e-iam.sh`、CI）
+
 ## M4 GraphQL
 
 - SDL の生成と実行。フィールドの公開範囲の絞り込み

@@ -41,8 +41,10 @@ type Config struct {
 	// ClientID・ClientSecret は、イントロスペクションを呼ぶ機密の連携先の認証情報（client_secret_basic）。
 	ClientID     string
 	ClientSecret string
-	// AdminToken は、権限 authz:check を持つサービスアカウントの API キーかアクセストークン。
+	// AdminToken は、権限 authz:check を持つサービスアカウントの API キーかアクセストークン。AdminTokenSource があれば要らない。
 	AdminToken string
+	// AdminTokenSource は、AdminToken の代わりに使うトークンの取得元（Resource は空にする）。期限の無い API キーを置かずに済む。
+	AdminTokenSource *TokenSource
 	// PermissionCatalog は、この API の操作を載せた iam の権限のカタログの接頭辞（例：users-api。iam の ADR 0121）。必須。
 	// authz:check には `<接頭辞>.<操作の Authz>`（例：users-api.users:read）を渡す。iam 自身の権限（users:read など）とは
 	// 字面で分かれ、iam のロールにもこの名前で入れる。カタログの中身は `api iam-catalog` でマニフェストから書き出せる。
@@ -54,29 +56,48 @@ type Config struct {
 	HTTPClient *http.Client
 	// Now は時刻（テスト用）。nil なら time.Now。
 	Now func() time.Time
+
+	// adminClientID・adminClientSecret は ConfigFromEnv が入れる。New が AdminTokenSource にする。
+	adminClientID, adminClientSecret string
 }
 
 // ConfigFromEnv は環境変数から設定を読む（例のサーバーと `api sidecar` が使う）。IAM_PUBLIC_URL が無ければ false。
 //
 //	IAM_PUBLIC_URL・IAM_ADMIN_URL・IAM_CLIENT_ID・IAM_CLIENT_SECRET・IAM_ADMIN_TOKEN・IAM_PERMISSION_CATALOG
+//
+// IAM_ADMIN_TOKEN の代わりに、IAM_ADMIN_CLIENT_ID・IAM_ADMIN_CLIENT_SECRET（サービスアカウントの ID と client_secret）を渡せば、
+// トークンを取り直しながら使う。片方だけなら New がエラーにする。
 func ConfigFromEnv() (Config, bool) {
 	url := os.Getenv("IAM_PUBLIC_URL")
 	if url == "" {
 		return Config{}, false
 	}
-	return Config{
+	c := Config{
 		PublicURL:         url,
 		AdminURL:          os.Getenv("IAM_ADMIN_URL"),
 		ClientID:          os.Getenv("IAM_CLIENT_ID"),
 		ClientSecret:      os.Getenv("IAM_CLIENT_SECRET"),
 		AdminToken:        os.Getenv("IAM_ADMIN_TOKEN"),
 		PermissionCatalog: os.Getenv("IAM_PERMISSION_CATALOG"),
-	}, true
+	}
+	c.adminClientID, c.adminClientSecret = os.Getenv("IAM_ADMIN_CLIENT_ID"), os.Getenv("IAM_ADMIN_CLIENT_SECRET")
+	return c, true
 }
 
 // ResourceFromEnv は公開範囲の口が受けるトークンの対象（IAM_RESOURCE_<公開範囲の大文字>）。無ければ空。
 func ResourceFromEnv(audience string) string {
 	return os.Getenv("IAM_RESOURCE_" + strings.ToUpper(audience))
+}
+
+// DelegatedUsersFromEnv は、公開範囲の口で、サービスが代わりに呼んだユーザー（runtime.AudienceConfig.DelegatedUsers）も受けるか。
+// IAM_DELEGATED_USERS に公開範囲をコンマ区切りで並べる（例：internal）。
+func DelegatedUsersFromEnv(audience string) bool {
+	for a := range strings.SplitSeq(os.Getenv("IAM_DELEGATED_USERS"), ",") {
+		if strings.TrimSpace(a) == audience {
+			return true
+		}
+	}
+	return false
 }
 
 // maxCache はイントロスペクションの結果を持つ件数の上限。超えたら期限切れを捨て、それでも多ければ持たない。
@@ -97,8 +118,19 @@ type cached struct {
 
 // New は Client を作る。
 func New(cfg Config) (*Client, error) {
-	if cfg.PublicURL == "" || cfg.AdminURL == "" || cfg.ClientID == "" || cfg.ClientSecret == "" || cfg.AdminToken == "" || cfg.PermissionCatalog == "" {
-		return nil, errors.New("iam: PublicURL, AdminURL, ClientID, ClientSecret, AdminToken and PermissionCatalog are required")
+	if cfg.AdminTokenSource == nil && (cfg.adminClientID != "" || cfg.adminClientSecret != "") {
+		src, err := NewTokenSource(TokenSourceConfig{AdminURL: cfg.AdminURL, ClientID: cfg.adminClientID, ClientSecret: cfg.adminClientSecret,
+			HTTPClient: cfg.HTTPClient, Now: cfg.Now})
+		if err != nil {
+			return nil, err
+		}
+		cfg.AdminTokenSource = src
+	}
+	if cfg.PublicURL == "" || cfg.AdminURL == "" || cfg.ClientID == "" || cfg.ClientSecret == "" || cfg.PermissionCatalog == "" {
+		return nil, errors.New("iam: PublicURL, AdminURL, ClientID, ClientSecret and PermissionCatalog are required")
+	}
+	if (cfg.AdminToken == "") == (cfg.AdminTokenSource == nil) {
+		return nil, errors.New("iam: give either AdminToken or AdminTokenSource")
 	}
 	if !ValidCatalogPrefix(cfg.PermissionCatalog) {
 		return nil, fmt.Errorf("iam: PermissionCatalog %q: use 1-32 lowercase letters, digits and -, starting with a letter", cfg.PermissionCatalog)
@@ -132,6 +164,29 @@ type introspection struct {
 	Scope         string          `json:"scope"`
 	Aud           audience        `json:"aud"`
 	Cnf           json.RawMessage `json:"cnf"`
+	// Act は行為者（RFC 8693 4.1）、Impersonation は運営者のなりすまし（iam の ADR 0099・0135）。
+	Act                  *actClaim `json:"act"`
+	Impersonation        bool      `json:"impersonation"`
+	ImpersonationRequest string    `json:"impersonation_request"`
+}
+
+// actClaim は act の1段。
+type actClaim struct {
+	Sub      string    `json:"sub"`
+	ClientID string    `json:"client_id"`
+	Act      *actClaim `json:"act"`
+}
+
+// actor は act を行為者にする。どの段にも sub が要る。
+func (a *actClaim) actor() (*port.Actor, bool) {
+	if a == nil {
+		return nil, true
+	}
+	prev, ok := a.Act.actor()
+	if !ok || a.Sub == "" {
+		return nil, false
+	}
+	return &port.Actor{ID: a.Sub, ClientID: a.ClientID, Actor: prev}, true
 }
 
 // audience は aud（RFC 7662 では文字列か文字列の配列）。
@@ -182,6 +237,12 @@ func (r introspection) principal(token string) (p port.Principal, ok bool) {
 		p.Type = port.PrincipalServiceAccount
 		p.SID = ""
 	}
+	actor, ok := r.Act.actor()
+	// 行為者を読めないトークンや、行為者の無いなりすましは、本人の操作と取り違えるので受けない。
+	if !ok || (r.Impersonation && actor == nil) {
+		return port.Principal{}, false
+	}
+	p.Actor, p.Impersonation, p.ImpersonationRequest = actor, r.Impersonation, r.ImpersonationRequest
 	return p, true
 }
 
@@ -270,14 +331,8 @@ func (c *Client) Check(ctx context.Context, r port.CheckRequest) (port.Decision,
 	if err != nil {
 		return port.Decision{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.cfg.AdminURL, "/")+"/v1/admin/authz:check", bytes.NewReader(body))
-	if err != nil {
-		return port.Decision{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.cfg.AdminToken)
 	var res checkResult
-	if err := c.do(req, &res); err != nil {
+	if err := c.admin(ctx, "/v1/admin/authz:check", body, &res); err != nil {
 		var se *statusError
 		// 主体か Org が無ければ 404（iam の仕様）。拒否として扱う。
 		if errors.As(err, &se) && se.status == http.StatusNotFound {
@@ -286,6 +341,31 @@ func (c *Client) Check(ctx context.Context, r port.CheckRequest) (port.Decision,
 		return port.Decision{}, fmt.Errorf("iam: authz:check: %w", err)
 	}
 	return port.Decision{Allowed: res.Allowed, Reasons: append(res.Reasons, res.Unmet...)}, nil
+}
+
+// admin は管理 API を呼ぶ。AdminTokenSource のトークンが拒まれたら（失効など）、取り直して1度だけ呼び直す。
+func (c *Client) admin(ctx context.Context, path string, body []byte, out any) error {
+	for retried := false; ; retried = true {
+		token := c.cfg.AdminToken
+		if c.cfg.AdminTokenSource != nil {
+			var err error
+			if token, err = c.cfg.AdminTokenSource.Token(ctx); err != nil {
+				return err
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.cfg.AdminURL, "/")+path, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		err = c.do(req, out)
+		var se *statusError
+		if retried || c.cfg.AdminTokenSource == nil || !errors.As(err, &se) || se.status != http.StatusUnauthorized {
+			return err
+		}
+		c.cfg.AdminTokenSource.Invalidate(token)
+	}
 }
 
 type statusError struct {

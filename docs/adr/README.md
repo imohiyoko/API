@@ -20,3 +20,4 @@
 | [0006](0006-protocol-order.md) | プロトコルは REST と gRPC から始め、SOAP は最後にする | 承認 |
 | [0007](0007-in-process-call-and-optional-protocols.md) | プロセス内から操作を呼ぶ口を足し、gRPC・YAML は使う利用者だけが含めるパッケージに分ける | 承認 |
 | [0008](0008-webhook-delivery.md) | Webhook は配信先の管理・署名・再送・配信時の認可をライブラリが持つ共通の仕組みにする | 承認 |
+| [0010](0010-service-calls-and-delegation.md) | 呼ぶ側のトークンはライブラリが取り、利用者の代わりの呼び出しは行為者で見分ける | 承認 |

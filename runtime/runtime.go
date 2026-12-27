@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/imohiyoko/API/define"
 	"github.com/imohiyoko/API/manifest"
@@ -33,8 +34,12 @@ type AudienceConfig struct {
 	RequireOrg bool
 	// Resource は、この口が受けるトークンの対象（RFC 8707 の resource、iam に登録したリソースの URI）。
 	// 空でなければ、Principal.Audiences にこれを含むトークンだけを受ける（ほかの API や口に向けたトークンを拒む）。
-	Resource   string
-	Disclosure Disclosure
+	Resource string
+	// DelegatedUsers は、Principals に port.PrincipalUser があっても、ユーザーのトークンを「サービスが代わりに呼んだもの」
+	// （Token Exchange で替えたトークン。Principal.Actor がある）だけに限るか。ブラウザなどから直接持ち込まれたトークンと、
+	// 運営者のなりすましのトークンは拒む。ほかの API に向けて替えたトークンと見分けるため、Resource が要る。
+	DelegatedUsers bool
+	Disclosure     Disclosure
 	// GRPCReflection は、gRPC の口（runtime/grpcx）にサーバーリフレクションを載せるか（internal の既定）。
 	// 載せると、契約（.proto）を持たない呼び出し元にも、その公開範囲の操作と型が見える。
 	GRPCReflection bool
@@ -51,6 +56,16 @@ func DefaultAudienceConfig(audience string) AudienceConfig {
 		return AudienceConfig{Principals: []string{port.PrincipalUser, port.PrincipalServiceAccount}, Disclosure: DiscloseCode}
 	}
 	return AudienceConfig{Principals: []string{port.PrincipalUser, port.PrincipalServiceAccount}, Disclosure: DiscloseCode}
+}
+
+// WithDelegatedUsers は、ac で受ける主体に、サービスが代わりに呼んだユーザー（DelegatedUsers）を足した設定を返す。
+func (ac AudienceConfig) WithDelegatedUsers() AudienceConfig {
+	ac.Principals = slices.Clone(ac.Principals)
+	if !slices.Contains(ac.Principals, port.PrincipalUser) {
+		ac.Principals = append(ac.Principals, port.PrincipalUser)
+	}
+	ac.DelegatedUsers = true
+	return ac
 }
 
 // Config は Build の設定。
@@ -112,6 +127,9 @@ func Build(reg *define.Registry, cfg Config) (*Server, error) {
 		}
 		if len(ac.Principals) == 0 {
 			ac.Principals = DefaultAudienceConfig(aud).Principals
+		}
+		if ac.DelegatedUsers && ac.Resource == "" {
+			return nil, fmt.Errorf("runtime: audience %s: DelegatedUsers requires Resource", aud)
 		}
 		s.audiences[aud] = ac
 		calls := map[string]*opCall{}

@@ -68,7 +68,13 @@ func sidecarMain(m *manifest.Manifest, args []string) int {
 			if r := iam.ResourceFromEnv(aud); r != "" {
 				ac := runtime.DefaultAudienceConfig(aud)
 				ac.Resource = r
+				if iam.DelegatedUsersFromEnv(aud) {
+					ac = ac.WithDelegatedUsers()
+				}
 				cfg.Audiences[aud] = ac
+			} else if iam.DelegatedUsersFromEnv(aud) {
+				fmt.Fprintf(os.Stderr, "sidecar: IAM_DELEGATED_USERS includes %s but IAM_RESOURCE_%s is not set\n", aud, strings.ToUpper(aud))
+				return 2
 			}
 		}
 	} else if *dev {

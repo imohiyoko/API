@@ -42,7 +42,12 @@ func main() {
 			if r := iam.ResourceFromEnv(aud); r != "" {
 				ac := runtime.DefaultAudienceConfig(aud)
 				ac.Resource = r
+				if iam.DelegatedUsersFromEnv(aud) {
+					ac = ac.WithDelegatedUsers()
+				}
 				cfg.Audiences[aud] = ac
+			} else if iam.DelegatedUsersFromEnv(aud) {
+				log.Fatalf("IAM_DELEGATED_USERS includes %s but its IAM_RESOURCE_ variable is not set", aud)
 			}
 		}
 	} else {
