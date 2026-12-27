@@ -45,6 +45,10 @@ func (c *opCall) run(ctx context.Context, token string, hasToken bool, client st
 			// この口で受けない主体（例：internal の口にユーザーのトークン）。
 			return nil, &define.Error{Code: define.CodePermissionDenied, Reasons: []string{"principal_not_allowed"}}
 		}
+		if c.ac.DelegatedUsers && p.Type == port.PrincipalUser && (p.Actor == nil || p.Impersonation) {
+			// サービスを経由していないユーザーのトークン。
+			return nil, &define.Error{Code: define.CodePermissionDenied, Reasons: []string{"delegation_required"}}
+		}
 		principal = &p
 		ctx = define.WithPrincipal(ctx, p)
 	} else if !c.spec.Anonymous {

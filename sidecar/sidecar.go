@@ -8,7 +8,8 @@
 // 本体への要求（操作ごとに POST {Upstream}/{操作の名前}）：
 //
 //	{"operation": "users.get", "audience": "partner",
-//	 "principal": {"type": "service_account", "id": "sva_…", "org_id": "org_…"},  // 匿名なら null
+//	 "principal": {"type": "service_account", "id": "sva_…", "org_id": "org_…"},  // 匿名なら null。主体が該当すれば
+//	                 // sid・actor（代わりに呼んだサービス）・impersonation・impersonation_request（運営者のなりすまし）も載る
 //	 "input": {"id": "usr_1"}}
 //
 // 本体の応答：成功なら 200 で {"output": …}。失敗なら 4xx・5xx で
@@ -28,6 +29,7 @@ import (
 
 	"github.com/imohiyoko/API/define"
 	"github.com/imohiyoko/API/manifest"
+	"github.com/imohiyoko/API/port"
 )
 
 // Config はサイドカーの設定。
@@ -36,7 +38,7 @@ type Config struct {
 	Upstream string
 	// Token は本体に Authorization: Bearer で送る秘密。本体はこれでサイドカーからの要求だけを受ける。空なら送らない。
 	Token string
-	// HTTPClient は本体を呼ぶクライアント。nil なら 15 秒で切れるもの。
+	// HTTPClient は本体を呼ぶクライアント。nil なら 15 秒で切れるもの。転送は追わない。
 	HTTPClient *http.Client
 	// MaxResponse は本体の応答の上限（バイト）。0 なら 4 MiB。
 	MaxResponse int64
@@ -50,6 +52,10 @@ func Registry(m *manifest.Manifest, cfg Config) (*define.Registry, error) {
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 15 * time.Second}
 	}
+	// 本体の応答の転送は追わない。307・308 では主体と入力の本文が、設定した本体の外に送られる。
+	hc := *cfg.HTTPClient
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	cfg.HTTPClient = &hc
 	if cfg.MaxResponse == 0 {
 		cfg.MaxResponse = 4 << 20
 	}
@@ -91,6 +97,25 @@ type principal struct {
 	Type  string `json:"type"`
 	ID    string `json:"id"`
 	OrgID string `json:"org_id,omitempty"`
+	// SID はログインの系列。本体が自分の監査ログに残し、iam の監査ログとつなぐ。
+	SID                  string `json:"sid,omitempty"`
+	Actor                *actor `json:"actor,omitempty"`
+	Impersonation        bool   `json:"impersonation,omitempty"`
+	ImpersonationRequest string `json:"impersonation_request,omitempty"`
+}
+
+// actor は主体の代わりに呼んだ行為者（port.Actor）。
+type actor struct {
+	ID       string `json:"id"`
+	ClientID string `json:"client_id,omitempty"`
+	Actor    *actor `json:"actor,omitempty"`
+}
+
+func actorOf(a *port.Actor) *actor {
+	if a == nil {
+		return nil
+	}
+	return &actor{ID: a.ID, ClientID: a.ClientID, Actor: actorOf(a.Actor)}
 }
 
 type request struct {
@@ -119,7 +144,8 @@ func (o *operation) Call(ctx context.Context, in any) (any, error) {
 	req := request{Operation: o.spec.Name, Audience: define.AudienceFrom(ctx), Input: in}
 	if p, ok := define.PrincipalFrom(ctx); ok {
 		// トークンは本体に渡さない（本体は iam を呼ばない）。
-		req.Principal = &principal{Type: p.Type, ID: p.ID, OrgID: p.OrgID}
+		req.Principal = &principal{Type: p.Type, ID: p.ID, OrgID: p.OrgID, SID: p.SID,
+			Actor: actorOf(p.Actor), Impersonation: p.Impersonation, ImpersonationRequest: p.ImpersonationRequest}
 	}
 	body, err := json.Marshal(req)
 	if err != nil {

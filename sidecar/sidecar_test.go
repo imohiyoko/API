@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/imohiyoko/API/adapters/memory"
@@ -77,7 +78,7 @@ func server(t *testing.T, upstreamURL string) *runtime.Server {
 	authn := memory.NewAuthenticator().
 		Add("internal", port.Principal{Type: port.PrincipalServiceAccount, ID: "sva_in"}).
 		Add("partner", port.Principal{Type: port.PrincipalServiceAccount, ID: "sva_p", OrgID: "org_p"}).
-		Add("user", port.Principal{Type: port.PrincipalUser, ID: "usr_9", SID: "ses_1"})
+		Add("user", port.Principal{Type: port.PrincipalUser, ID: "usr_9", SID: "ses_1", Actor: &port.Actor{ID: "cli_b", Actor: &port.Actor{ID: "cli_a"}}})
 	authz := memory.NewAuthorizer()
 	for _, id := range []string{"sva_in", "sva_p", "usr_9"} {
 		for _, a := range []string{"users:read", "users:list", "users:create", "users:delete"} {
@@ -232,5 +233,35 @@ func TestMisbehavingUpstream(t *testing.T) {
 	}
 	if status, _, raw := do(t, srv.Handler("internal"), "GET", "/users", "internal", ""); status != 500 || strings.Contains(raw, "unauthenticated") {
 		t.Fatalf("upstream unauthenticated: %d %s", status, raw)
+	}
+}
+
+// 利用者の代わりに呼んだサービスとログインの系列が、本体に届く（ADR 0010）。
+func TestUpstreamGetsActor(t *testing.T) {
+	up, calls := upstream(t)
+	srv := server(t, up.URL)
+	if status, _, raw := do(t, srv.Handler("public"), "GET", "/users/usr_1", "user", ""); status != 200 {
+		t.Fatalf("get: %d %s", status, raw)
+	}
+	p, _ := calls()[0].body["principal"].(map[string]any)
+	a, _ := p["actor"].(map[string]any)
+	prev, _ := a["actor"].(map[string]any)
+	if p["id"] != "usr_9" || p["sid"] != "ses_1" || a["id"] != "cli_b" || prev["id"] != "cli_a" {
+		t.Fatalf("principal: %+v", p)
+	}
+}
+
+// 本体が別の宛先へ転送しても、主体と入力の本文を送らない。
+func TestUpstreamRedirectIsNotFollowed(t *testing.T) {
+	var leaked atomic.Bool
+	away := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { leaked.Store(true) }))
+	defer away.Close()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, away.URL, http.StatusTemporaryRedirect)
+	}))
+	defer up.Close()
+	status, _, raw := do(t, server(t, up.URL).Handler("public"), "GET", "/users/usr_1", "user", "")
+	if status != 500 || leaked.Load() {
+		t.Fatalf("status %d %s, leaked %v", status, raw, leaked.Load())
 	}
 }
