@@ -115,6 +115,9 @@ func (g *grpcOp) serve(ctx context.Context, req *dynamicpb.Message) (any, error)
 		if v := md.Get("traceparent"); len(v) == 1 {
 			ctx = runtime.WithTraceparent(ctx, v[0])
 		}
+		if v := md.Get("user-agent"); len(v) > 0 {
+			r.UserAgent = v[0]
+		}
 	}
 	if p, ok := peer.FromContext(ctx); ok && p.Addr != nil {
 		r.Client = runtime.ClientHost(p.Addr.String())

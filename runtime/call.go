@@ -27,10 +27,10 @@ type opCall struct {
 }
 
 // run は呼び出しを行い、公開範囲に見えるフィールドだけの出力（define.Encode の結果）を返す。
-// client は接続元のアドレス（匿名の呼び出しのレートリミットに使う）。
+// client は接続元のアドレス（匿名の呼び出しのレートリミットと、呼び出しのまとめに使う）。userAgent は呼び出しのまとめに使う。
 //
-// 結果は、共通の層で操作ログ（Config.Audit）に1件出す。
-func (c *opCall) run(ctx context.Context, token string, hasToken bool, client string, src define.InputSource) (any, error) {
+// 結果は、共通の層で操作ログ（Config.Audit）に1件出し、呼び出しのまとめ（Config.Usage）に数える。
+func (c *opCall) run(ctx context.Context, token string, hasToken bool, client, userAgent string, src define.InputSource) (any, error) {
 	ctx = define.WithAudience(ctx, c.aud)
 	if trace.ID(ctx) == "" {
 		ctx = trace.WithID(ctx, trace.NewID())
@@ -44,7 +44,9 @@ func (c *opCall) run(ctx context.Context, token string, hasToken bool, client st
 	}()
 	out, err := c.serve(ctx, &t, token, hasToken, client, src)
 	finished = true
-	if err = c.record(ctx, &t, err); err != nil {
+	err = c.record(ctx, &t, err) // 操作ログを出せず internal になったものは、まとめにも数えない
+	c.countUsage(ctx, &t, err, client, userAgent)
+	if err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -181,8 +183,10 @@ type Request struct {
 	// Token は Bearer のトークン。HasToken が false なら、トークンの無い呼び出し（Anonymous の操作だけ通る）。
 	Token    string
 	HasToken bool
-	// Client は接続元（匿名の呼び出しのレートリミットの単位）。
+	// Client は接続元（匿名の呼び出しのレートリミットの単位。呼び出しのまとめでは接続元の範囲）。
 	Client string
+	// UserAgent は呼び出し元のソフトウェア（呼び出しのまとめで UA の種類に分ける）。無ければ空。
+	UserAgent string
 	// Fields は入力のフィールド（API 上の名前 → JSON の値）。パス・クエリ・本文には、入力の定義に従って Serve が振り分ける。
 	// 入力の定義に無い名前は、本文の知らないフィールドとして誤りにする。
 	Fields map[string]json.RawMessage
@@ -206,7 +210,7 @@ func (s *Server) Serve(ctx context.Context, audience, operation string, req Requ
 			out, err = nil, c.public(define.Errorf(define.CodeInternal, "handler panicked"))
 		}
 	}()
-	o, e := c.run(ctx, req.Token, req.HasToken, req.Client, newFieldsSource(c, req))
+	o, e := c.run(ctx, req.Token, req.HasToken, req.Client, req.UserAgent, newFieldsSource(c, req))
 	if e != nil {
 		return nil, c.public(e)
 	}
