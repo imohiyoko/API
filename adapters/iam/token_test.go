@@ -15,7 +15,7 @@ import (
 
 	"github.com/imohiyoko/API/adapters/iam"
 	"github.com/imohiyoko/API/port"
-	"github.com/imohiyoko/auditlog"
+	"github.com/imohiyoko/imohiyoko-go/trace"
 )
 
 // tokenServer は client credentials の口を真似る。発行した順に t1, t2, … を返す。handle が偽を返せば、それが応答を書いた。
@@ -174,14 +174,14 @@ func TestTransport(t *testing.T) {
 	const id = "0af7651916cd43dd8448eb211c80319c"
 	for url, want := range map[string]string{target.URL: id, other.URL: ""} {
 		seen = ""
-		req, _ := http.NewRequestWithContext(auditlog.WithTraceID(context.Background(), id), "GET", url, nil)
+		req, _ := http.NewRequestWithContext(trace.WithID(context.Background(), id), "GET", url, nil)
 		req.Header.Set("Authorization", "Bearer mine")
 		resp, err := c.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
-		if got, _ := auditlog.ParseTraceparent(seen); got != want || req.Header.Get("Traceparent") != "" {
+		if got, _ := trace.Parse(seen); got != want || req.Header.Get("Traceparent") != "" {
 			t.Fatalf("%s: traceparent %q, want %q", url, seen, want)
 		}
 	}

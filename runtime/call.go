@@ -9,7 +9,8 @@ import (
 	"github.com/imohiyoko/API/define"
 	"github.com/imohiyoko/API/manifest"
 	"github.com/imohiyoko/API/port"
-	"github.com/imohiyoko/auditlog"
+	"github.com/imohiyoko/imohiyoko-go/audit"
+	"github.com/imohiyoko/imohiyoko-go/trace"
 )
 
 // opCall は、プロトコルによらない1回の呼び出しの流れ（認証 → 主体の確認 → レートリミット → 入力 → 認可 → 実行 → 出力の絞り込み）。
@@ -29,8 +30,8 @@ type opCall struct {
 // 結果は、共通の層で操作ログ（Config.Audit）に1件出す。
 func (c *opCall) run(ctx context.Context, token string, hasToken bool, client string, src define.InputSource) (any, error) {
 	ctx = define.WithAudience(ctx, c.aud)
-	if auditlog.TraceID(ctx) == "" {
-		ctx = auditlog.WithTraceID(ctx, auditlog.NewTraceID())
+	if trace.ID(ctx) == "" {
+		ctx = trace.WithID(ctx, trace.NewID())
 	}
 	var t auditTrail
 	finished := false
@@ -80,7 +81,7 @@ func (c *opCall) serve(ctx context.Context, t *auditTrail, token string, hasToke
 		ctx = define.WithoutPrincipal(ctx)
 	}
 	// ハンドラーが自分で出す操作ログにも、同じ主体が付くようにする。
-	ctx = auditlog.WithSubject(ctx, subjectOf(principal))
+	ctx = audit.WithSubject(ctx, subjectOf(principal))
 
 	// レートリミット（design.md 4.4）。認可の前に数え、超えた呼び出しで iam を呼ばない。
 	if rate, ok := c.spec.RateFor(c.aud); ok {

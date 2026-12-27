@@ -16,7 +16,7 @@ import (
 	"github.com/imohiyoko/API/port"
 	"github.com/imohiyoko/API/runtime"
 	"github.com/imohiyoko/API/sidecar"
-	"github.com/imohiyoko/auditlog"
+	"github.com/imohiyoko/imohiyoko-go/trace"
 )
 
 type upstreamCall struct {
@@ -135,7 +135,7 @@ func TestUpstreamGetsPrincipalAndCannotLeakFields(t *testing.T) {
 	if got.auth != "Bearer sidecar-secret" {
 		t.Fatalf("upstream Authorization: %q", got.auth)
 	}
-	if _, ok := auditlog.ParseTraceparent(got.trace); !ok {
+	if _, ok := trace.Parse(got.trace); !ok {
 		t.Fatalf("upstream Traceparent: %q", got.trace)
 	}
 	p, _ := got.body["principal"].(map[string]any)

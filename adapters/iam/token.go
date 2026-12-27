@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/imohiyoko/API/port"
-	"github.com/imohiyoko/auditlog"
+	"github.com/imohiyoko/imohiyoko-go/trace"
 )
 
 // 呼ぶ側の部品（ADR 0010）：サービスアカウントのトークンの取得（TokenSource）、呼び出しに付ける RoundTripper（Transport）、
@@ -170,9 +170,9 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !sameOrigin(req.URL, t.target) {
 		return t.base.RoundTrip(req)
 	}
-	if tp := auditlog.Traceparent(req.Context()); tp != "" && req.Header.Get(auditlog.TraceparentHeader) == "" {
+	if tp := trace.Parent(req.Context()); tp != "" && req.Header.Get(trace.Header) == "" {
 		req = req.Clone(req.Context()) // RoundTripper は渡された要求を変えてはならない
-		req.Header.Set(auditlog.TraceparentHeader, tp)
+		req.Header.Set(trace.Header, tp)
 	}
 	if req.Header.Get("Authorization") != "" {
 		return t.base.RoundTrip(req)

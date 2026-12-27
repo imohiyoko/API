@@ -316,10 +316,10 @@ Event を Webhook に出す公開範囲ごとに、次の操作を自動で作�
 
 ### 5.4 操作ログ
 
-だれが何をしたかを、共通の層（`runtime`）が呼び出し1回につき1件出す（ADR 0011）。形は [auditlog](https://github.com/imohiyoko/auditlog) で、iam の監査ログと同じ `sid` で並ぶ。
+だれが何をしたかを、共通の層（`runtime`）が呼び出し1回につき1件出す（ADR 0011）。形は [imohiyoko-go](https://github.com/imohiyoko/imohiyoko-go) で、iam の監査ログと同じ `sid` で並ぶ。
 
 ```go
-rec, err := auditlog.New("sales", auditlog.NewWriter(os.Stdout))
+rec, err := audit.New("sales", audit.NewWriter(os.Stdout))
 srv, err := runtime.Build(reg, runtime.Config{…, Audit: rec})
 ```
 
@@ -328,7 +328,7 @@ srv, err := runtime.Build(reg, runtime.Config{…, Audit: rec})
 | Command | すべて |
 | Query | 失敗だけ。`define.Audit()` を付けると成功も |
 
-- `type` は操作の名前、`service` は `auditlog.New` に渡した名前。主体・Org・`sid`・行為者（`act`）・`trace_id`・対象・理由のコードが載る。`details` は公開範囲（`audience`）・エラーのコード（`code`）・選んだ入力（`input`）
+- `type` は操作の名前、`service` は `audit.New` に渡した名前。主体・Org・`sid`・行為者（`act`）・`trace_id`・対象・理由のコードが載る。`details` は公開範囲（`audience`）・エラーのコード（`code`）・選んだ入力（`input`）
 - 入力の値は、`define.Audit("stage")` で選んだフィールドと、`Authz` の対象の ID だけ。出力・トークン・エラーのメッセージは載せない
 - ハンドラーが自分で出すとき（例：1つの操作で起きた別の出来事）は、ハンドラーの `ctx` で `rec.Record` を呼べば、同じ主体と `trace_id` が付く
 - ほかのサービスを呼ぶときは、ハンドラーの `ctx` を要求に渡す。`adapters/iam.Transport` が `traceparent` を付ける

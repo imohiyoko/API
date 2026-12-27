@@ -3,7 +3,7 @@
 - 状態: 承認
 - 日付: 2026-12-27
 - 関連: [design.md](../design.md) 5.4、[0005](0005-closed-by-default.md)、[0010](0010-service-calls-and-delegation.md)、
-  [auditlog](https://github.com/imohiyoko/auditlog)、iam の ADR 0136（ログインの系列）
+  [imohiyoko-go](https://github.com/imohiyoko/imohiyoko-go)、iam の ADR 0136（ログインの系列）
 
 ## 背景
 
@@ -14,7 +14,7 @@
 ## 決定
 
 - `opCall.run`（REST・gRPC・Invoke・サイドカーのどれもが通る層）で、呼び出し1回につき1件出す。サービスは何も書かない
-- イベントの形と出力は、専用のリポジトリ `github.com/imohiyoko/auditlog` に置く。項目は iam の監査ログに合わせ、依存は標準ライブラリだけ
+- イベントの形と出力は、専用のリポジトリ `github.com/imohiyoko/imohiyoko-go`（`audit`・`trace`）に置く。項目は iam の監査ログに合わせ、依存は標準ライブラリだけ
 - 出すもの：Command はすべて、Query は失敗だけ。読んだことも残す操作には `define.Audit()` を付ける
 - 入力の値は載せない。`define.Audit("stage")` で選んだフィールドと、`Authz` の対象の ID だけを載せる。出力・トークン・エラーのメッセージは載せない
 - 主体は確かめたトークンから取り、行為者（`act`）となりすましの印も載せる。口が受けない主体でも、確かめられたなら載せる
@@ -27,7 +27,7 @@
 - `sid` で検索すると、iam のログインとログアウトの間に、すべてのサービスの操作が並ぶ（`scripts/e2e-iam.sh` で確かめる）
 - `Config.Audit` を渡さなければ、いままでと同じ動きになる
 - `AuditRequired` でも、ハンドラーが済ませた Command の変更は取り消せない。変更と記録を不可分にしたいサービスは、自分の DB の
-  トランザクションにイベントを書く `auditlog.Sink` を作る必要がある
+  トランザクションにイベントを書く `audit.Sink` を作る必要がある
 - `trace_id` は呼び出し元が決められる。検索の目印にだけ使い、判断に使わない
 - ログアウトのあと、イントロスペクションのキャッシュが切れるまで（最大30秒）は操作が通り、`session.ended` より後に並ぶことがある
 - Query の成功は既定で残らない。だれが見たかが要る操作に付け忘れると追えない
@@ -37,5 +37,5 @@
 - Query もすべて残す：量が多く、一覧の表示のたびに出る。必要な操作だけ選ぶ方が、SIEM で見つけやすい
 - 入力をすべて載せて秘密だけ伏せる：個人情報が SIEM に流れる。伏せ忘れより、載せ忘れの方が害が小さい
 - このリポジトリの中の別モジュールに置く：このライブラリを使わないサービスから使いにくい
-- `port` に独自の出力先のポートを作る：`auditlog.Sink` と同じものが2つになる
+- `port` に独自の出力先のポートを作る：`audit.Sink` と同じものが2つになる
 - OpenTelemetry の SDK を使う：重い依存が REST だけの利用者にも入る。`trace_id` は同じ形なので、後から合わせられる
