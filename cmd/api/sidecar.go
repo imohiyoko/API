@@ -19,7 +19,7 @@ import (
 	"github.com/imohiyoko/API/runtime"
 	"github.com/imohiyoko/API/runtime/grpcx"
 	"github.com/imohiyoko/API/sidecar"
-	"github.com/imohiyoko/auditlog"
+	"github.com/imohiyoko/imohiyoko-go/audit"
 )
 
 // sidecarMain は `api sidecar`。公開範囲ごとの口（REST と gRPC）を開き、操作を本体への HTTP（JSON）の呼び出しにする。
@@ -30,7 +30,7 @@ func sidecarMain(m *manifest.Manifest, args []string) int {
 	listen := fs.String("listen", "", "REST の口：<公開範囲>=<アドレス> をカンマでつなぐ（例：internal=127.0.0.1:8090,public=:8092）")
 	grpcListen := fs.String("grpc", "", "gRPC の口：-listen と同じ形")
 	dev := fs.Bool("dev", false, "iam の代わりに開発用のトークン（dev-internal・dev-partner・dev-user）を受ける。本番では使わない")
-	audit := fs.Bool("audit", false, "操作ログを標準出力に 1 行ずつの JSON で出す（ほかのログは標準エラー）")
+	auditLog := fs.Bool("audit", false, "操作ログを標準出力に 1 行ずつの JSON で出す（ほかのログは標準エラー）")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -55,8 +55,8 @@ func sidecarMain(m *manifest.Manifest, args []string) int {
 		return 1
 	}
 	cfg := runtime.Config{Audiences: map[string]runtime.AudienceConfig{}}
-	if *audit {
-		rec, err := auditlog.New(m.APIName(), auditlog.NewWriter(os.Stdout))
+	if *auditLog {
+		rec, err := audit.New(m.APIName(), audit.NewWriter(os.Stdout))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1

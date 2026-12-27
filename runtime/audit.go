@@ -7,7 +7,8 @@ import (
 	"github.com/imohiyoko/API/define"
 	"github.com/imohiyoko/API/manifest"
 	"github.com/imohiyoko/API/port"
-	"github.com/imohiyoko/auditlog"
+	"github.com/imohiyoko/imohiyoko-go/audit"
+	"github.com/imohiyoko/imohiyoko-go/trace"
 )
 
 // maxResourceID は操作ログに載せる対象の ID の上限（バイト）。入力から来るので、長さを信じない。
@@ -30,9 +31,9 @@ func (c *opCall) record(ctx context.Context, t *auditTrail, err error) error {
 	if !c.audited(err) {
 		return err
 	}
-	e := auditlog.Event{Type: c.spec.Name, Result: auditlog.Success, Subject: subjectOf(t.principal), Details: map[string]any{"audience": c.aud}}
+	e := audit.Event{Type: c.spec.Name, Result: audit.Success, Subject: subjectOf(t.principal), Details: map[string]any{"audience": c.aud}}
 	if err != nil {
-		e.Result = auditlog.Failure
+		e.Result = audit.Failure
 		code := define.CodeInternal
 		var de *define.Error
 		if errors.As(err, &de) {
@@ -54,9 +55,9 @@ func (c *opCall) record(ctx context.Context, t *auditTrail, err error) error {
 }
 
 // addInput は、認可の対象の ID と、define.Audit で選んだフィールドだけを載せる。ほかの入力と、出力は載せない。
-func (c *opCall) addInput(e *auditlog.Event, in any) {
+func (c *opCall) addInput(e *audit.Event, in any) {
 	if a := c.spec.Authz; a != nil && a.ResourceType != "" {
-		e.Resource = &auditlog.Resource{Type: a.ResourceType}
+		e.Resource = &audit.Resource{Type: a.ResourceType}
 		if a.ResourceField != "" {
 			id := c.op.ResourceID(in, a.ResourceField)
 			if len(id) > maxResourceID {
@@ -84,26 +85,26 @@ func (c *opCall) addInput(e *auditlog.Event, in any) {
 }
 
 // subjectOf は主体を操作ログの形にする。nil なら匿名。
-func subjectOf(p *port.Principal) auditlog.Subject {
+func subjectOf(p *port.Principal) audit.Subject {
 	if p == nil {
-		return auditlog.Subject{Actor: auditlog.Actor{Type: auditlog.ActorAnonymous}}
+		return audit.Subject{Actor: audit.Actor{Type: audit.ActorAnonymous}}
 	}
-	return auditlog.Subject{Actor: auditlog.Actor{Type: p.Type, ID: p.ID}, OrgID: p.OrgID, SID: p.SID, Act: actOf(p.Actor),
+	return audit.Subject{Actor: audit.Actor{Type: p.Type, ID: p.ID}, OrgID: p.OrgID, SID: p.SID, Act: actOf(p.Actor),
 		Impersonation: p.Impersonation, ImpersonationRequest: p.ImpersonationRequest}
 }
 
-func actOf(a *port.Actor) *auditlog.Act {
+func actOf(a *port.Actor) *audit.Act {
 	if a == nil {
 		return nil
 	}
-	return &auditlog.Act{Sub: a.ID, ClientID: a.ClientID, Act: actOf(a.Actor)}
+	return &audit.Act{Sub: a.ID, ClientID: a.ClientID, Act: actOf(a.Actor)}
 }
 
 // WithTraceparent は、要求の traceparent（W3C Trace Context）の trace-id を ctx に入れる。プロトコルの口が呼ぶ。
 // 無いか形が合わなければ何もせず、run が新しく作る。
 func WithTraceparent(ctx context.Context, traceparent string) context.Context {
-	if id, ok := auditlog.ParseTraceparent(traceparent); ok {
-		return auditlog.WithTraceID(ctx, id)
+	if id, ok := trace.Parse(traceparent); ok {
+		return trace.WithID(ctx, id)
 	}
 	return ctx
 }

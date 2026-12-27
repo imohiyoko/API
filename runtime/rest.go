@@ -14,7 +14,7 @@ import (
 
 	"github.com/imohiyoko/API/define"
 	"github.com/imohiyoko/API/manifest"
-	"github.com/imohiyoko/auditlog"
+	"github.com/imohiyoko/imohiyoko-go/trace"
 )
 
 // MaxBody は本文（gRPC ではメッセージ）の上限。
@@ -45,7 +45,7 @@ func (h *restOp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	token, hasToken := Bearer(r.Header.Get("Authorization"))
-	body, err := h.run(WithTraceparent(r.Context(), r.Header.Get(auditlog.TraceparentHeader)), token, hasToken, ClientHost(r.RemoteAddr), &restSource{r: r, m: h.m, aud: h.aud, needBody: hasBody(h.spec)})
+	body, err := h.run(WithTraceparent(r.Context(), r.Header.Get(trace.Header)), token, hasToken, ClientHost(r.RemoteAddr), &restSource{r: r, m: h.m, aud: h.aud, needBody: hasBody(h.spec)})
 	if err != nil {
 		h.writeError(w, err)
 		return

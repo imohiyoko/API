@@ -12,7 +12,7 @@ import (
 	"github.com/imohiyoko/API/define"
 	"github.com/imohiyoko/API/manifest"
 	"github.com/imohiyoko/API/port"
-	"github.com/imohiyoko/auditlog"
+	"github.com/imohiyoko/imohiyoko-go/audit"
 )
 
 // Disclosure はエラーをどこまで見せるか（design.md 4.1）。
@@ -70,7 +70,7 @@ type Config struct {
 	Logger    *slog.Logger
 	// Audit は操作ログ（だれが何をしたか）の出力先。どのプロトコルの呼び出しでも、Command はすべて、Query は失敗と define.Audit を
 	// 付けた操作を、1件ずつ出す（ADR 0011）。nil なら出さない。Logger（原因を調べるためのログ）とは別。
-	Audit *auditlog.Recorder
+	Audit *audit.Recorder
 	// AuditRequired は、操作ログを出せなかった呼び出しを internal で失敗させるか。ハンドラーはもう動いているので、
 	// Command の変更は取り消されない（Query の出力は返らない）。false なら Logger に残して、結果を返す。
 	AuditRequired bool

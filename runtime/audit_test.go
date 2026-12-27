@@ -16,7 +16,7 @@ import (
 	"github.com/imohiyoko/API/define"
 	"github.com/imohiyoko/API/port"
 	"github.com/imohiyoko/API/runtime"
-	"github.com/imohiyoko/auditlog"
+	"github.com/imohiyoko/imohiyoko-go/audit"
 )
 
 type dealIn struct {
@@ -35,11 +35,11 @@ type deal struct {
 
 type brokenSink struct{}
 
-func (brokenSink) Write(context.Context, auditlog.Event) error { return errors.New("sink is down") }
+func (brokenSink) Write(context.Context, audit.Event) error { return errors.New("sink is down") }
 
-func auditServer(t *testing.T, sink auditlog.Sink, required bool) *runtime.Server {
+func auditServer(t *testing.T, sink audit.Sink, required bool) *runtime.Server {
 	t.Helper()
-	rec, err := auditlog.New("sales", sink)
+	rec, err := audit.New("sales", sink)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func auditServer(t *testing.T, sink auditlog.Sink, required bool) *runtime.Serve
 		Handle(func(ctx context.Context, in dealIn) (deal, error) {
 			// ハンドラーが自分で出すイベントにも、主体と trace_id が付く。
 			if in.Stage == "won" {
-				if err := rec.Record(ctx, auditlog.Event{Type: "deals.won", Result: auditlog.Success}); err != nil {
+				if err := rec.Record(ctx, audit.Event{Type: "deals.won", Result: audit.Success}); err != nil {
 					return deal{}, err
 				}
 			}
@@ -82,7 +82,7 @@ func auditServer(t *testing.T, sink auditlog.Sink, required bool) *runtime.Serve
 }
 
 // last は、最後のイベントから毎回変わる項目（ID・時刻・trace_id）を落として返す。
-func last(t *testing.T, m *auditlog.Memory) auditlog.Event {
+func last(t *testing.T, m *audit.Memory) audit.Event {
 	t.Helper()
 	es := m.Events()
 	if len(es) == 0 {
@@ -98,12 +98,12 @@ func last(t *testing.T, m *auditlog.Memory) auditlog.Event {
 
 // issue #16：REST・gRPC・Invoke で同じイベントになり、選んでいない入力・トークンは出ない。
 func TestAuditIsTheSameOnEveryProtocol(t *testing.T) {
-	var m auditlog.Memory
+	var m audit.Memory
 	srv := auditServer(t, &m, false)
 	const body = `{"stage":"lost","memo":"private-memo"}`
-	subject := auditlog.Subject{Actor: auditlog.Actor{Type: "user", ID: "usr_1"}, OrgID: "org_1", SID: "ses_1", Act: &auditlog.Act{Sub: "cli_web"}}
-	want := auditlog.Event{Version: 1, Service: "sales", Type: "deals.update", Result: auditlog.Success, Subject: subject,
-		Resource: &auditlog.Resource{Type: "deal", ID: "d1"},
+	subject := audit.Subject{Actor: audit.Actor{Type: "user", ID: "usr_1"}, OrgID: "org_1", SID: "ses_1", Act: &audit.Act{Sub: "cli_web"}}
+	want := audit.Event{Version: 1, Service: "sales", Type: "deals.update", Result: audit.Success, Subject: subject,
+		Resource: &audit.Resource{Type: "deal", ID: "d1"},
 		Details:  map[string]any{"audience": "internal", "input": map[string]any{"stage": "lost"}}}
 
 	call(t, srv.Handler("internal"), "PATCH", "/deals/d1", "alice-token", body)
@@ -117,7 +117,7 @@ func TestAuditIsTheSameOnEveryProtocol(t *testing.T) {
 	if len(m.Events()) != 3 {
 		t.Fatalf("want 3 events, got %+v", m.Events())
 	}
-	for name, got := range map[string]auditlog.Event{"rest": rest, "grpc": grpc, "invoke": invoke} {
+	for name, got := range map[string]audit.Event{"rest": rest, "grpc": grpc, "invoke": invoke} {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", name, got, want)
 		}
@@ -131,7 +131,7 @@ func TestAuditIsTheSameOnEveryProtocol(t *testing.T) {
 }
 
 func TestAuditOutcomes(t *testing.T) {
-	var m auditlog.Memory
+	var m audit.Memory
 	srv := auditServer(t, &m, false)
 	h := srv.Handler("internal")
 	for _, c := range []struct {
@@ -167,10 +167,10 @@ func TestAuditOutcomes(t *testing.T) {
 		if want := map[string]string{"usr_1": "org_1", "usr_2": "org_2"}[c.actor]; e.OrgID != want {
 			t.Errorf("%s: org %q, want %q", c.name, e.OrgID, want)
 		}
-		if e.Actor.ID != c.actor || resource != c.resource || code != c.code || (e.Result == auditlog.Success) != (c.code == "") {
+		if e.Actor.ID != c.actor || resource != c.resource || code != c.code || (e.Result == audit.Success) != (c.code == "") {
 			t.Errorf("%s: %+v", c.name, e)
 		}
-		if c.actor == "" && e.Actor.Type != auditlog.ActorAnonymous {
+		if c.actor == "" && e.Actor.Type != audit.ActorAnonymous {
 			t.Errorf("%s: actor %+v", c.name, e.Actor)
 		}
 		if c.reason != "*" && strings.Join(e.Reasons, ",") != c.reason {
@@ -184,7 +184,7 @@ func TestAuditOutcomes(t *testing.T) {
 
 // ハンドラーが出したイベントと共通の層のイベントは、呼び出し元が渡した trace_id と同じ sid で並ぶ。
 func TestAuditTrace(t *testing.T) {
-	var m auditlog.Memory
+	var m audit.Memory
 	srv := auditServer(t, &m, false)
 	const id = "0af7651916cd43dd8448eb211c80319c"
 	req := httptest.NewRequest("PATCH", "/deals/d1", strings.NewReader(`{"stage":"won","memo":"x"}`))

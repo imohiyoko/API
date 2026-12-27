@@ -23,7 +23,7 @@ import (
 	"github.com/imohiyoko/API/examples/users"
 	"github.com/imohiyoko/API/runtime"
 	"github.com/imohiyoko/API/runtime/grpcx"
-	"github.com/imohiyoko/auditlog"
+	"github.com/imohiyoko/imohiyoko-go/audit"
 )
 
 func main() {
@@ -32,7 +32,7 @@ func main() {
 		os.Exit(cli.Main(reg, os.Args[1:]))
 	}
 	// 操作ログは標準出力に、1 行ずつの JSON で出す（ほかのログは標準エラー）。
-	rec, err := auditlog.New("users", auditlog.NewWriter(os.Stdout))
+	rec, err := audit.New("users", audit.NewWriter(os.Stdout))
 	if err != nil {
 		log.Fatal(err)
 	}
