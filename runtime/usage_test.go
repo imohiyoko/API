@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/imohiyoko/API/adapters/memory"
 	"github.com/imohiyoko/API/define"
@@ -32,7 +33,8 @@ func (s *rollupSink) WriteRollups(_ context.Context, rs []usage.Rollup) error {
 // 匿名の呼び出し・プロセス内の呼び出し・WithoutUsage は数えない。
 func TestUsage(t *testing.T) {
 	sink := &rollupSink{}
-	c, err := usage.New("suite", sink, usage.Options{})
+	now := time.Date(2026, 12, 27, 10, 30, 0, 0, time.UTC) // 呼び出しが時間の枠をまたがないように
+	c, err := usage.New("suite", sink, usage.Options{Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
