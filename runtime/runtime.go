@@ -12,6 +12,7 @@ import (
 	"github.com/imohiyoko/API/define"
 	"github.com/imohiyoko/API/manifest"
 	"github.com/imohiyoko/API/port"
+	"github.com/imohiyoko/auditlog"
 )
 
 // Disclosure はエラーをどこまで見せるか（design.md 4.1）。
@@ -67,6 +68,12 @@ type Config struct {
 	// Audiences は公開範囲ごとの設定の上書き。
 	Audiences map[string]AudienceConfig
 	Logger    *slog.Logger
+	// Audit は操作ログ（だれが何をしたか）の出力先。どのプロトコルの呼び出しでも、Command はすべて、Query は失敗と define.Audit を
+	// 付けた操作を、1件ずつ出す（ADR 0011）。nil なら出さない。Logger（原因を調べるためのログ）とは別。
+	Audit *auditlog.Recorder
+	// AuditRequired は、操作ログを出せなかった呼び出しを internal で失敗させるか。ハンドラーはもう動いているので、
+	// Command の変更は取り消されない（Query の出力は返らない）。false なら Logger に残して、結果を返す。
+	AuditRequired bool
 }
 
 // Server は公開範囲ごとの口を持つ。
@@ -93,6 +100,9 @@ func Build(reg *define.Registry, cfg Config) (*Server, error) {
 	}
 	if cfg.Authenticator == nil || cfg.Authorizer == nil {
 		return nil, errors.New("runtime: Authenticator and Authorizer are required")
+	}
+	if cfg.AuditRequired && cfg.Audit == nil {
+		return nil, errors.New("runtime: AuditRequired needs Audit")
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()

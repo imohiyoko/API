@@ -1,0 +1,109 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+
+	"github.com/imohiyoko/API/define"
+	"github.com/imohiyoko/API/manifest"
+	"github.com/imohiyoko/API/port"
+	"github.com/imohiyoko/auditlog"
+)
+
+// maxResourceID は操作ログに載せる対象の ID の上限（バイト）。入力から来るので、長さを信じない。
+const maxResourceID = 256
+
+// auditTrail は、1回の呼び出しの操作ログ（ADR 0011）に載せるもの。run が分かった順に埋める。
+type auditTrail struct {
+	principal *port.Principal // 確かめたトークンの主体。この口で受けない主体でも、だれが試したかを残す
+	in        any             // 検証済みの入力
+	decoded   bool
+}
+
+// audited は、この結果を操作ログに出すか。Command はすべて、Query は失敗と、define.Audit を付けた操作だけ。
+func (c *opCall) audited(err error) bool {
+	return c.cfg.Audit != nil && (err != nil || c.spec.Kind != manifest.KindQuery || c.spec.Audit != nil)
+}
+
+// record は呼び出しの結果を操作ログに1件出す。出せなかったときは、Config.AuditRequired なら結果の代わりに internal を返す。
+func (c *opCall) record(ctx context.Context, t *auditTrail, err error) error {
+	if !c.audited(err) {
+		return err
+	}
+	e := auditlog.Event{Type: c.spec.Name, Result: auditlog.Success, Subject: subjectOf(t.principal), Details: map[string]any{"audience": c.aud}}
+	if err != nil {
+		e.Result = auditlog.Failure
+		code := define.CodeInternal
+		var de *define.Error
+		if errors.As(err, &de) {
+			code, e.Reasons = de.Code, de.Reasons
+		}
+		e.Details["code"] = string(code)
+	}
+	if t.decoded {
+		c.addInput(&e, t.in)
+	}
+	// 呼び出し元が切断しても残す。
+	if werr := c.cfg.Audit.Record(context.WithoutCancel(ctx), e); werr != nil {
+		c.cfg.Logger.Error("api audit log failed", "operation", c.spec.Name, "error", werr)
+		if c.cfg.AuditRequired {
+			return &define.Error{Code: define.CodeInternal, Message: "the audit log is not available", Reasons: []string{"audit_failed"}}
+		}
+	}
+	return err
+}
+
+// addInput は、認可の対象の ID と、define.Audit で選んだフィールドだけを載せる。ほかの入力と、出力は載せない。
+func (c *opCall) addInput(e *auditlog.Event, in any) {
+	if a := c.spec.Authz; a != nil && a.ResourceType != "" {
+		e.Resource = &auditlog.Resource{Type: a.ResourceType}
+		if a.ResourceField != "" {
+			id := c.op.ResourceID(in, a.ResourceField)
+			if len(id) > maxResourceID {
+				id = id[:maxResourceID]
+			}
+			e.Resource.ID = id
+		}
+	}
+	if c.spec.Audit == nil || len(c.spec.Audit.Fields) == 0 {
+		return
+	}
+	enc, err := define.Encode(in, func(min string) bool { return c.m.Visible(min, c.aud) })
+	all, ok := enc.(map[string]any)
+	if err != nil || !ok {
+		c.cfg.Logger.Error("api audit input", "operation", c.spec.Name, "error", err)
+		return
+	}
+	picked := map[string]any{}
+	for _, f := range c.spec.Audit.Fields {
+		if v, ok := all[f]; ok && v != nil {
+			picked[f] = v
+		}
+	}
+	e.Details["input"] = picked
+}
+
+// subjectOf は主体を操作ログの形にする。nil なら匿名。
+func subjectOf(p *port.Principal) auditlog.Subject {
+	if p == nil {
+		return auditlog.Subject{Actor: auditlog.Actor{Type: auditlog.ActorAnonymous}}
+	}
+	return auditlog.Subject{Actor: auditlog.Actor{Type: p.Type, ID: p.ID}, OrgID: p.OrgID, SID: p.SID, Act: actOf(p.Actor),
+		Impersonation: p.Impersonation, ImpersonationRequest: p.ImpersonationRequest}
+}
+
+func actOf(a *port.Actor) *auditlog.Act {
+	if a == nil {
+		return nil
+	}
+	return &auditlog.Act{Sub: a.ID, ClientID: a.ClientID, Act: actOf(a.Actor)}
+}
+
+// WithTraceparent は、要求の traceparent（W3C Trace Context）の trace-id を ctx に入れる。プロトコルの口が呼ぶ。
+// 無いか形が合わなければ何もせず、run が新しく作る。
+func WithTraceparent(ctx context.Context, traceparent string) context.Context {
+	if id, ok := auditlog.ParseTraceparent(traceparent); ok {
+		return auditlog.WithTraceID(ctx, id)
+	}
+	return ctx
+}

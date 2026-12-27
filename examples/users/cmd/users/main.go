@@ -23,6 +23,7 @@ import (
 	"github.com/imohiyoko/API/examples/users"
 	"github.com/imohiyoko/API/runtime"
 	"github.com/imohiyoko/API/runtime/grpcx"
+	"github.com/imohiyoko/auditlog"
 )
 
 func main() {
@@ -30,7 +31,12 @@ func main() {
 	if len(os.Args) < 2 || os.Args[1] != "serve" {
 		os.Exit(cli.Main(reg, os.Args[1:]))
 	}
-	cfg := runtime.Config{}
+	// 操作ログは標準出力に、1 行ずつの JSON で出す（ほかのログは標準エラー）。
+	rec, err := auditlog.New("users", auditlog.NewWriter(os.Stdout))
+	if err != nil {
+		log.Fatal(err)
+	}
+	cfg := runtime.Config{Audit: rec}
 	if ic, ok := iam.ConfigFromEnv(); ok {
 		c, err := iam.New(ic)
 		if err != nil {

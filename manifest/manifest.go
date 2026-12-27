@@ -72,8 +72,10 @@ type Operation struct {
 	HTTP      *HTTP      `json:"http,omitempty"`
 	// RateLimits は公開範囲ごとのレートリミット。無い公開範囲では数えない。
 	RateLimits []RateLimit `json:"rate_limits,omitempty"`
-	Input      Schema      `json:"input"`
-	Output     Schema      `json:"output"`
+	// Audit は操作ログの上書き。無ければ、Command はすべて、Query は失敗だけを残し、入力の値は残さない。
+	Audit  *Audit `json:"audit,omitempty"`
+	Input  Schema `json:"input"`
+	Output Schema `json:"output"`
 }
 
 // Authz は認可の宣言。iam の `authz:check` に渡す（design.md 6章）。
@@ -82,6 +84,12 @@ type Authz struct {
 	ResourceType string `json:"resource_type,omitempty"`
 	// ResourceField はリソースの ID を取る入力のフィールドの名前（API 上の名前）。
 	ResourceField string `json:"resource_field,omitempty"`
+}
+
+// Audit は操作ログの上書き（ADR 0011）。付けた操作は、Query の成功も残す。
+type Audit struct {
+	// Fields は、値を操作ログに残す入力のフィールドの名前。個人情報と秘密のフィールドを選ばない。
+	Fields []string `json:"fields,omitempty"`
 }
 
 // Exposure は公開の許可。1つの公開範囲に、どのプロトコルで出すか。
