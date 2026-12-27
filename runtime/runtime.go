@@ -114,6 +114,13 @@ func Build(reg *define.Registry, cfg Config) (*Server, error) {
 	if cfg.AuditRequired && cfg.Audit == nil {
 		return nil, errors.New("runtime: AuditRequired needs Audit")
 	}
+	if cfg.Usage != nil {
+		for _, op := range m.Operations {
+			if n := UsageOperation(m.APIName(), op.Name); len(n) > maxUsageOperation {
+				return nil, fmt.Errorf("runtime: %s is longer than %d bytes, so Usage cannot tell it apart", n, maxUsageOperation)
+			}
+		}
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}

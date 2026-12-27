@@ -44,8 +44,9 @@ func (c *opCall) run(ctx context.Context, token string, hasToken bool, client, u
 	}()
 	out, err := c.serve(ctx, &t, token, hasToken, client, src)
 	finished = true
+	err = c.record(ctx, &t, err) // 操作ログを出せず internal になったものは、まとめにも数えない
 	c.countUsage(ctx, &t, err, client, userAgent)
-	if err = c.record(ctx, &t, err); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	return out, nil

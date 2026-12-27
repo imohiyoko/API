@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/imohiyoko/API/define"
 	"github.com/imohiyoko/API/port"
 	"github.com/imohiyoko/API/runtime"
+	"github.com/imohiyoko/imohiyoko-go/audit"
 	"github.com/imohiyoko/imohiyoko-go/usage"
 )
 
@@ -102,25 +104,36 @@ func TestUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	type key struct {
-		actor, client, op string
-		ok, fail          uint64
+		actor, client, op, ua string
+		ok, fail              uint64
 	}
 	got := map[key]bool{}
+	nets := map[string]string{} // UA の種類 → 接続元の範囲（usr_1）
 	for _, r := range sink.rs {
-		got[key{r.Actor.ID, r.ClientID, r.Operation, r.Success, r.Failure}] = true
+		got[key{r.Actor.ID, r.ClientID, r.Operation, r.UAClass, r.Success, r.Failure}] = true
+		if r.Actor.ID == "usr_1" {
+			nets[r.UAClass] = r.Network.ID
+		}
 		if r.OrgID != "org_1" || r.Service != "suite" {
 			t.Errorf("rollup %+v", r)
 		}
 	}
 	op := runtime.UsageOperation("sales", "deals.get")
+	curl, browser := usage.UAClass("curl/8.0"), usage.UAClass("Mozilla/5.0 (Windows NT 10.0) Chrome/130.0")
+	if curl == browser {
+		t.Fatalf("UA classes must differ: %q", curl)
+	}
 	for _, w := range []key{
-		{"usr_1", "cli_web", op, 2, 1}, // curl から
-		{"usr_1", "cli_web", op, 0, 1}, // ブラウザから（別の UA・接続元）
-		{"usr_2", "", op, 0, 1},
+		{"usr_1", "cli_web", op, curl, 2, 1},    // curl から
+		{"usr_1", "cli_web", op, browser, 0, 1}, // ブラウザから（別の UA・接続元）
+		{"usr_2", "", op, curl, 0, 1},
 	} {
 		if !got[w] {
 			t.Errorf("missing %+v in %+v", w, got)
 		}
+	}
+	if nets[curl] == "" || nets[browser] == "" || nets[curl] == nets[browser] {
+		t.Errorf("networks must follow the client address: %+v", nets)
 	}
 	if len(sink.rs) != 3 {
 		t.Errorf("rollups = %+v", sink.rs)
@@ -130,5 +143,50 @@ func TestUsage(t *testing.T) {
 func TestUsageOperation(t *testing.T) {
 	if got := runtime.UsageOperation("crm", "deals.list"); got != "crm/deals.list" {
 		t.Fatal(got)
+	}
+	// usage が切り詰める長さを超える名前は、Usage を渡すと Build が拒む
+	long := define.Query[struct{}, deal]("deals."+strings.Repeat("x", 200), define.Anonymous(), define.Expose("internal", define.REST)).
+		Handle(func(context.Context, struct{}) (deal, error) { return deal{}, nil })
+	c, _ := usage.New("suite", &rollupSink{}, usage.Options{})
+	cfg := runtime.Config{Authenticator: memory.NewAuthenticator(), Authorizer: memory.NewAuthorizer(), Usage: c}
+	if _, err := runtime.Build(define.NewRegistry(define.WithName("sales")).Add(long), cfg); err == nil {
+		t.Fatal("want an error for a long operation name")
+	}
+	cfg.Usage = nil
+	if _, err := runtime.Build(define.NewRegistry(define.WithName("sales")).Add(long), cfg); err != nil {
+		t.Fatalf("without Usage: %v", err)
+	}
+}
+
+// 操作ログを出せずに internal にした呼び出し（AuditRequired）は数えない。
+func TestUsageSkipsAuditFailure(t *testing.T) {
+	sink := &rollupSink{}
+	c, _ := usage.New("suite", sink, usage.Options{})
+	rec, err := audit.New("sales", brokenSink{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := define.Query[dealGet, deal]("deals.get", define.Audit(), define.Authz("deals:read", define.Resource("deal", "id")), define.Expose("internal", define.REST)).
+		Handle(func(_ context.Context, in dealGet) (deal, error) { return deal(in), nil })
+	srv, err := runtime.Build(define.NewRegistry(define.WithName("sales")).Add(get), runtime.Config{
+		Authenticator: memory.NewAuthenticator().Add("alice", port.Principal{Type: port.PrincipalUser, ID: "usr_1", OrgID: "org_1"}),
+		Authorizer:    memory.NewAuthorizer().Allow(memory.Grant{PrincipalID: "usr_1", Action: "deals:read"}),
+		Audit:         rec, AuditRequired: true, Usage: c, Logger: slog.New(slog.DiscardHandler),
+		Audiences: map[string]runtime.AudienceConfig{"internal": {Principals: []string{port.PrincipalUser}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/deals/d1", nil)
+	req.Header.Set("Authorization", "Bearer alice")
+	w := httptest.NewRecorder()
+	srv.Handler("internal").ServeHTTP(w, req)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d", w.Code)
+	}
+	if err := c.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.rs) != 0 {
+		t.Fatalf("counted: %+v", sink.rs)
 	}
 }

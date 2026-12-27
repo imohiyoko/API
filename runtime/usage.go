@@ -13,10 +13,15 @@ import (
 // 1 つの Counter を、同じプロセスの複数の API で使えるように、API の名前を付ける。重要度の表（usage/baseline.Tiers）の鍵にもこれを使う。
 func UsageOperation(api, operation string) string { return api + "/" + operation }
 
+// maxUsageOperation は usage.Counter が切り詰めずに持つ操作の名前の長さ（バイト）。これより長い名前があれば、Build が拒む
+// （切り詰めると別の操作と同じ名前になりうる）。
+const maxUsageOperation = 200
+
 type noUsageKey struct{}
 
-// WithoutUsage は、この ctx の呼び出しを Config.Usage に数えないようにする。サービスから別のサービスへ、利用者のトークンのまま
-// 渡す呼び出し（その利用者が呼んだのではない）に使う。ctx なので、外からの要求では付けられない。
+// WithoutUsage は、この ctx を使う、このプロセスの中の呼び出しを Config.Usage に数えないようにする。同じプロセスのサービスへ
+// 利用者のトークンのまま渡す呼び出し（その利用者が呼んだのではない）に使う。ctx の値はプロセスの外へ渡らないので、別のプロセスへ
+// 送る呼び出しは、受ける側で数えられる。外からの要求では付けられない。
 func WithoutUsage(ctx context.Context) context.Context {
 	return context.WithValue(ctx, noUsageKey{}, true)
 }
