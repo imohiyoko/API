@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -138,19 +139,20 @@ func (g *grpcOp) serve(ctx context.Context, req *dynamicpb.Message) (any, error)
 
 // grpcCodes は define のコードと gRPC のコードの対応。
 var grpcCodes = map[define.Code]codes.Code{
-	define.CodeInvalidArgument:    codes.InvalidArgument,
-	define.CodeUnauthenticated:    codes.Unauthenticated,
-	define.CodePermissionDenied:   codes.PermissionDenied,
-	define.CodeNotFound:           codes.NotFound,
-	define.CodeConflict:           codes.AlreadyExists,
-	define.CodeFailedPrecondition: codes.FailedPrecondition,
-	define.CodeResourceExhausted:  codes.ResourceExhausted,
-	define.CodeUnavailable:        codes.Unavailable,
-	define.CodeInternal:           codes.Internal,
+	define.CodeInvalidArgument:            codes.InvalidArgument,
+	define.CodeUnauthenticated:            codes.Unauthenticated,
+	define.CodeInsufficientAuthentication: codes.Unauthenticated,
+	define.CodePermissionDenied:           codes.PermissionDenied,
+	define.CodeNotFound:                   codes.NotFound,
+	define.CodeConflict:                   codes.AlreadyExists,
+	define.CodeFailedPrecondition:         codes.FailedPrecondition,
+	define.CodeResourceExhausted:          codes.ResourceExhausted,
+	define.CodeUnavailable:                codes.Unavailable,
+	define.CodeInternal:                   codes.Internal,
 }
 
 // statusOf は、Serve が返したエラー（公開範囲の Disclosure に従って絞り込み済み）を gRPC の status にする。
-// コードは ErrorInfo の reason、理由は metadata の reasons（カンマ区切り）に入れる。
+// コードは ErrorInfo の reason、理由は metadata の reasons（カンマ区切り）、必要な認証は acr_values と max_age（秒）に入れる。
 func statusOf(e *define.Error) error {
 	msg := e.Message
 	if msg == "" {
@@ -161,8 +163,17 @@ func statusOf(e *define.Error) error {
 		code = codes.Unknown
 	}
 	info := &errdetails.ErrorInfo{Reason: string(e.Code), Domain: ErrorDomain}
+	info.Metadata = map[string]string{}
 	if len(e.Reasons) > 0 {
-		info.Metadata = map[string]string{"reasons": strings.Join(e.Reasons, ",")}
+		info.Metadata["reasons"] = strings.Join(e.Reasons, ",")
+	}
+	if e.StepUp != nil {
+		if e.StepUp.ACRValues != "" {
+			info.Metadata["acr_values"] = e.StepUp.ACRValues
+		}
+		if e.StepUp.MaxAge > 0 {
+			info.Metadata["max_age"] = strconv.FormatInt(runtime.MaxAgeSeconds(e.StepUp), 10)
+		}
 	}
 	details := []protoadapt.MessageV1{info}
 	if e.RetryAfter > 0 {

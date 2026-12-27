@@ -381,6 +381,7 @@ srv, err := runtime.Build(reg, runtime.Config{…, Audit: rec})
 4. 公開範囲と主体の種類が合うか確かめる（例：internal の口にユーザーのトークン）
 5. `Authz` の宣言から判定する。ユーザーもサービスアカウントも `POST /v1/admin/authz:check` を呼び、主体の種類（`principal_type`）・Org・`access_token` を渡す。ロールの付与・Org の範囲・認証の文脈（`attested`）は iam が決める。サービスアカウントのトークンにスコープがあり、そこに `Authz` の操作が無ければ、iam を呼ばずに拒む（`scope_missing`）
 6. 拒否の理由コードを、公開範囲の開示のルール（4.1）に合わせて返す
+7. 権限はあるが認証が足りない（iam が `step_up` を返した）ユーザーには、`permission_denied` ではなく `insufficient_user_authentication` を返す（ADR 0014）。REST は RFC 9470 の 401（`WWW-Authenticate: Bearer error="insufficient_user_authentication", acr_values="…", max_age="…"`）と本文の `step_up`、gRPC は `UNAUTHENTICATED` と `ErrorInfo` の metadata（`acr_values`・`max_age`）。どの公開範囲でも見せる。画面は `acr_values`・`max_age` を付けて iam の認可エンドポイントに送り、取り直したトークンで呼び直す
 
 受けるトークン：
 

@@ -40,7 +40,7 @@ ephemeral: { driver: memory }
 keystore: { driver: file, path: "$work/keys.json" }
 event_sink: { driver: stdout }
 notifier: { driver: dev }
-features: [service_accounts, resource_indicators, org, token_exchange, entitlements]
+features: [service_accounts, resource_indicators, org, token_exchange, entitlements, acr]
 YAML
 
 cd "$work"
@@ -126,7 +126,8 @@ read -r web_id web_secret < <(oidc_client web https://web.example/cb)
 read -r gateway_id gateway_secret < <(oidc_client gateway https://gateway.example/cb)
 curl -sS --fail-with-body -X PUT -H "Authorization: Bearer $owner" -H 'Content-Type: application/json' "$admin/v1/admin/clients/$gateway_id/token-exchange" \
   -d "{\"audiences\":[\"https://users.internal\"],\"subject_clients\":[\"$web_id\"]}" >/dev/null
-delegation=$(python3 "$root/scripts/e2e_delegation.py" "$public" "$work/iam.log" "$web_id" "$web_secret" "$gateway_id" "$gateway_secret" https://users.internal)
+delegate() { python3 "$root/scripts/e2e_delegation.py" "$public" "$work/iam.log" "$web_id" "$web_secret" "$gateway_id" "$gateway_secret" https://users.internal; }
+delegation=$(delegate)
 read -r alice_id alice_web alice_delegated alice_sid alice_session <<<"$delegation"
 adm /v1/admin/role-bindings "{\"role\":\"$reader\",\"principal_type\":\"user\",\"principal_id\":\"$alice_id\"}" >/dev/null
 
@@ -206,6 +207,17 @@ expect "admin API key is not accepted" 401 GET "$internal/users/usr_1" "$owner"
 expect "unknown token" 401 GET "$internal/users/usr_1" "sat_nope.nope"
 expect "a service calling for a user" 200 GET "$internal/users/usr_1" "$alice_delegated"
 expect "a service calling for a user without the role" 403 DELETE "$internal/users/usr_1" "$alice_delegated"
+# 直近の認証が条件の付与（iam の ADR 0084・0093）：足りなければ RFC 9470 の 401、ログインし直せば同じ操作が通る（対象が無いので 404）。
+deleter=$(adm /v1/admin/roles '{"name":"users-deleter","permissions":["users-api.users:delete"]}' | json '["id"]')
+adm /v1/admin/role-bindings "{\"role\":\"$deleter\",\"principal_type\":\"user\",\"principal_id\":\"$alice_id\",\"condition\":{\"auth_within\":5}}" >/dev/null
+sleep 6
+expect "a user with an old login" 401 DELETE "$internal/users/usr_none" "$alice_delegated"
+grep -q '"error":"insufficient_user_authentication".*"step_up":{"max_age":5}' "$work/body" || { echo "FAIL: step-up: $(cat "$work/body")"; exit 1; }
+curl -s -o /dev/null -D - -X DELETE -H "Authorization: Bearer $alice_delegated" "$internal/users/usr_none" | tr -d '\r' |
+  grep -qi '^www-authenticate: Bearer error="insufficient_user_authentication".*max_age="5"$' || { echo "FAIL: no RFC 9470 challenge"; exit 1; }
+again=$(delegate)
+read -r _ _ alice_again _ _ <<<"$again"
+expect "the same user after logging in again" 404 DELETE "$internal/users/usr_none" "$alice_again"
 expect "a user's own token on internal" 401 GET "$internal/users/usr_1" "$alice_web"
 expect "delete with users:delete" 200 DELETE "$internal/users/usr_1" "$internal_all"
 

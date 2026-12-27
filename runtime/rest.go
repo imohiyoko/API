@@ -14,6 +14,7 @@ import (
 
 	"github.com/imohiyoko/API/define"
 	"github.com/imohiyoko/API/manifest"
+	"github.com/imohiyoko/API/port"
 	"github.com/imohiyoko/imohiyoko-go/trace"
 )
 
@@ -58,17 +59,57 @@ type errorBody struct {
 	Error   string   `json:"error"`
 	Message string   `json:"message,omitempty"`
 	Reasons []string `json:"reasons,omitempty"`
+	// StepUp は WWW-Authenticate と同じ中身（ブラウザの別オリジンの画面は、そのヘッダーを読めないことがある）。
+	StepUp *stepUpBody `json:"step_up,omitempty"`
 }
+
+type stepUpBody struct {
+	ACRValues string `json:"acr_values,omitempty"`
+	MaxAge    int64  `json:"max_age,omitempty"`
+}
+
+// stepUpChallenge は RFC 9470 3 の WWW-Authenticate の値。
+func stepUpChallenge(s *port.StepUp) string {
+	v := `Bearer error="insufficient_user_authentication", error_description="a stronger or more recent authentication is required"`
+	if s == nil {
+		return v
+	}
+	if s.ACRValues != "" {
+		v += `, acr_values="` + strings.Map(quotable, s.ACRValues) + `"`
+	}
+	if s.MaxAge > 0 {
+		v += `, max_age="` + strconv.FormatInt(MaxAgeSeconds(s), 10) + `"`
+	}
+	return v
+}
+
+// quotable は、引用符で囲んだ値に置ける文字だけを残す（port の実装が返した値でヘッダーを壊さない）。
+func quotable(r rune) rune {
+	if r < ' ' || r > '~' || r == '"' || r == '\\' {
+		return -1
+	}
+	return r
+}
+
+// MaxAgeSeconds は StepUp.MaxAge を秒（切り上げ）で返す。求めないなら 0。
+func MaxAgeSeconds(s *port.StepUp) int64 { return int64(math.Ceil(s.MaxAge.Seconds())) }
 
 func (h *restOp) writeError(w http.ResponseWriter, err error) {
 	e := h.public(err)
 	if e.Code == define.CodeUnauthenticated {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 	}
+	body := errorBody{Error: string(e.Code), Message: e.Message, Reasons: e.Reasons}
+	if e.Code == define.CodeInsufficientAuthentication {
+		w.Header().Set("WWW-Authenticate", stepUpChallenge(e.StepUp))
+		if e.StepUp != nil {
+			body.StepUp = &stepUpBody{ACRValues: e.StepUp.ACRValues, MaxAge: MaxAgeSeconds(e.StepUp)}
+		}
+	}
 	if e.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(e.RetryAfter.Seconds()))))
 	}
-	writeJSON(w, define.HTTPStatus(e.Code), errorBody{Error: string(e.Code), Message: e.Message, Reasons: e.Reasons})
+	writeJSON(w, define.HTTPStatus(e.Code), body)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

@@ -101,6 +101,16 @@ type Decision struct {
 	Allowed bool
 	// Reasons は拒否の理由のコード。
 	Reasons []string
+	// StepUp は、権限はあるが認証が足りずに拒んだときの、必要な認証。やり直しても通らない拒否では nil。
+	StepUp *StepUp
+}
+
+// StepUp は、操作を通すのに必要な認証（RFC 9470）。求めないものは空か 0。
+type StepUp struct {
+	// ACRValues は求める acr の値（空白区切り）。
+	ACRValues string
+	// MaxAge は求める認証からの経過の上限。
+	MaxAge time.Duration
 }
 
 // Authorizer は認可を判定する。

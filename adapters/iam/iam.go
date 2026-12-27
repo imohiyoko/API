@@ -326,6 +326,11 @@ type checkResult struct {
 	Allowed bool     `json:"allowed"`
 	Reasons []string `json:"reasons"`
 	Unmet   []string `json:"unmet"`
+	// StepUp は、認証をやり直せば満たせる条件（iam の ADR 0093。フィーチャー acr）。
+	StepUp *struct {
+		ACRValues string `json:"acr_values"`
+		MaxAge    int64  `json:"max_age"`
+	} `json:"step_up"`
 }
 
 // Check は port.Authorizer の実装。主体のアクセストークンを渡し、認証の文脈は iam に組み立てさせる（attested）。
@@ -355,11 +360,16 @@ func (c *Client) Check(ctx context.Context, r port.CheckRequest) (port.Decision,
 		}
 		return port.Decision{}, fmt.Errorf("iam: authz:check: %w", err)
 	}
-	return res.decision(), nil
+	return res.decision(r.Principal), nil
 }
 
-func (r checkResult) decision() port.Decision {
-	return port.Decision{Allowed: r.Allowed, Reasons: append(r.Reasons, r.Unmet...)}
+// decision は応答を判定の結果にする。ログインし直せるのはユーザーだけなので、サービスアカウントには StepUp を載せない。
+func (r checkResult) decision(p port.Principal) port.Decision {
+	d := port.Decision{Allowed: r.Allowed, Reasons: append(r.Reasons, r.Unmet...)}
+	if !r.Allowed && r.StepUp != nil && p.Type == port.PrincipalUser {
+		d.StepUp = &port.StepUp{ACRValues: r.StepUp.ACRValues, MaxAge: time.Duration(r.StepUp.MaxAge) * time.Second}
+	}
+	return d
 }
 
 // scoped は、サービスアカウントのトークンのスコープ（あれば）が操作を許しているか。
@@ -422,7 +432,7 @@ func (c *Client) BatchCheck(ctx context.Context, p port.Principal, items []port.
 			return nil, fmt.Errorf("iam: authz:batch-check: %d results for %d checks", len(res.Results), len(chunk))
 		}
 		for j, i := range chunk {
-			out[i] = res.Results[j].decision()
+			out[i] = res.Results[j].decision(p)
 		}
 	}
 	return out, nil
