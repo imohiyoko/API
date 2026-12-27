@@ -42,7 +42,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		cfg.Authenticator, cfg.Authorizer = c, c
+		cfg.Authenticator, cfg.Authorizer, cfg.Entitlements = c, c, c
 		cfg.Audiences = map[string]runtime.AudienceConfig{}
 		for _, aud := range []string{"internal", "partner", "public"} {
 			if r := iam.ResourceFromEnv(aud); r != "" {
@@ -57,6 +57,7 @@ func main() {
 	} else {
 		log.Print("IAM_PUBLIC_URL is not set: using development tokens")
 		cfg.Authenticator, cfg.Authorizer = memory.DevTokens(users.Actions...)
+		cfg.Entitlements = memory.AllEntitled()
 	}
 	srv, err := runtime.Build(reg, cfg)
 	if err != nil {

@@ -36,6 +36,7 @@ func HasErrors(ds []Diagnostic) bool {
 
 var (
 	nameRe     = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
+	featureRe  = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
 	audienceRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
@@ -94,6 +95,14 @@ func Check(m *Manifest) []Diagnostic {
 			}
 			if op.Authz.ResourceField != "" && !hasField(op.Input, op.Authz.ResourceField) {
 				add(Error, n, "Authz resource field %q is not an input field", op.Authz.ResourceField)
+			}
+		}
+		if op.Feature != "" {
+			if !featureRe.MatchString(op.Feature) {
+				add(Error, n, "invalid feature name %q (use lowercase letters, digits, _, . and -)", op.Feature)
+			}
+			if op.Anonymous {
+				add(Error, n, "an anonymous operation cannot have Feature (there is no org to check)")
 			}
 		}
 		for _, a := range op.Checks {

@@ -278,6 +278,67 @@
       "output": {
         "type": "object"
       }
+    },
+    {
+      "name": "users.export",
+      "kind": "query",
+      "doc": "ユーザーをまとめて書き出す",
+      "authz": {
+        "action": "users:list"
+      },
+      "feature": "export",
+      "expose": [
+        {
+          "audience": "internal",
+          "protocols": [
+            "rest"
+          ]
+        },
+        {
+          "audience": "partner",
+          "protocols": [
+            "rest"
+          ]
+        }
+      ],
+      "input": {
+        "type": "object"
+      },
+      "output": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "fields": [
+            {
+              "name": "id",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "name",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "email",
+              "min": "partner",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "note",
+              "min": "internal",
+              "authz": "users.notes:read",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      }
     }
   ]
 }

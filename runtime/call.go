@@ -107,6 +107,15 @@ func (c *opCall) serve(ctx context.Context, t *auditTrail, token string, hasToke
 	if err != nil {
 		return nil, err
 	}
+	// 前の呼び出し（Invoke を呼んだ操作）の上限を引き継がない。
+	ctx = define.WithLimits(ctx, nil)
+	if c.spec.Feature != "" {
+		limits, err := c.entitled(ctx, *principal)
+		if err != nil {
+			return nil, err
+		}
+		ctx = define.WithLimits(ctx, limits)
+	}
 	out, err := c.op.Call(define.WithAuthorizer(ctx, handlerAuthorizer{c}, c.spec.Actions()...), in)
 	if err != nil {
 		return nil, err
@@ -130,7 +139,7 @@ func (c *opCall) unavailable(step string, err error) error {
 func (c *opCall) public(err error) *define.Error {
 	e := c.failure(err)
 	msg, reasons := c.disclose(e)
-	return &define.Error{Code: e.Code, Message: msg, Reasons: reasons, RetryAfter: e.RetryAfter}
+	return &define.Error{Code: e.Code, Message: msg, Reasons: reasons, RetryAfter: e.RetryAfter, ShowReasons: e.ShowReasons}
 }
 
 // failure はエラーを define.Error にする。それ以外のエラーは internal にして、中身はログにだけ出す。
@@ -145,7 +154,7 @@ func (c *opCall) failure(err error) *define.Error {
 
 // disclose は、公開範囲の Disclosure（design.md 4.1）に従って、見せるメッセージと理由を返す。
 func (c *opCall) disclose(e *define.Error) (message string, reasons []string) {
-	if c.ac.Disclosure >= DiscloseReasons {
+	if c.ac.Disclosure >= DiscloseReasons || e.ShowReasons {
 		reasons = e.Reasons
 	}
 	// 入力の誤りは、どの公開範囲でも直し方が分かるようにメッセージを見せる。

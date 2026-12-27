@@ -21,7 +21,7 @@ class APIError extends Error {
 }
 const notFound = (id) => new APIError("not_found", `user ${id}`, 404);
 
-// 操作ごとの処理。input はサイドカーが確かめた後のもの。principal は認証済みの主体（匿名なら null）。
+// 操作ごとの処理。input はサイドカーが確かめた後のもの。principal は認証済みの主体（匿名なら null）。limits は契約の数の上限。
 const operations = {
   "users.get": ({ input }) => {
     const u = users.find((u) => u.id === input.id);
@@ -33,6 +33,7 @@ const operations = {
     if (input.limit !== undefined && input.limit !== null && input.limit < n) n = Math.max(input.limit, 0);
     return users.slice(0, n);
   },
+  "users.export": ({ limits }) => users.slice(0, limits?.export_rows ?? users.length),
   "users.create": ({ input }) => {
     next++;
     const u = { id: `usr_${next}`, name: input.name, email: input.email, note: input.note ?? "" };

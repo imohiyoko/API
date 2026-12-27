@@ -73,7 +73,7 @@ func sidecarMain(m *manifest.Manifest, args []string) int {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		cfg.Authenticator, cfg.Authorizer = c, c
+		cfg.Authenticator, cfg.Authorizer, cfg.Entitlements = c, c, c
 		for _, aud := range m.AudienceList() {
 			if r := iam.ResourceFromEnv(aud); r != "" {
 				ac := runtime.DefaultAudienceConfig(aud)
@@ -91,6 +91,7 @@ func sidecarMain(m *manifest.Manifest, args []string) int {
 			actions = append(actions, op.Actions()...)
 		}
 		cfg.Authenticator, cfg.Authorizer = memory.DevTokens(actions...)
+		cfg.Entitlements = memory.AllEntitled()
 		log.Print("sidecar: using development tokens")
 	} else {
 		fmt.Fprintln(os.Stderr, "sidecar: set IAM_PUBLIC_URL (and the other IAM_* variables) or give -dev")

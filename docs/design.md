@@ -175,6 +175,15 @@ define.Query[ListIn, []Deal]("deals.list",
 - 項目の権限（`authz=`）は、操作の `Authz` と合わせてハンドラーの前に1回で判定し、無い項目を共通の層で落とす。トークンの無い呼び出しでは必ず落とす。契約では必須から外れ、出ないことがあると書かれる（gRPC のスカラーは `optional`）
 - 問い合わせは `port.BatchAuthorizer` でまとめる。iam では `authz:batch-check` を `iam.Config.BatchMax`（既定100。iam の `authz.batch_check_max` 以下にする）件ごとに1回
 
+### 3.4 契約（プランとシート）
+
+ADR 0013。`define.Feature("export")` を付けた操作は、認可の後に、主体の Org がその機能を契約しているか、本人にシートがあるかを確かめる。権限と契約の両方が許すときだけ通る。
+
+- 判定は `port.Entitlements`（`runtime.Config.Entitlements`）。`Feature` を付けた操作があるのに渡さなければ起動しない。`adapters/iam` は iam の `POST /v1/admin/entitlements:check`（iam の ADR 0131）を、`<PermissionCatalog>.<機能>` で呼ぶ。1つのプロセスで複数の定義を動かすなら、定義ごとに `iam.Client` と `runtime.Build` を分けて接頭辞を変える
+- 拒否は `permission_denied`。理由は `not_in_plan`・`payment_required`・`no_seat`・`org_required`（主体が Org に属していない）で、本人か管理者が直せるので、どの公開範囲でも見せる（`define.Error.ShowReasons`）
+- 数の上限は `define.LimitFrom(ctx, "projects")` で読む（iam の名前から接頭辞を外したもの）。今の数と比べるのはハンドラー。サイドカーの本体には `limits` で渡す
+- iam が応えないとき（接続の失敗・429・5xx）は、iam が返した `stale_if_error` の秒数まで、同じ Org・人・機能の前の結果を使う。無ければ `unavailable`
+
 ## 4. 公開範囲
 
 ### 4.1 既定の公開範囲
@@ -211,7 +220,7 @@ define.Query[ListIn, []Deal]("deals.list",
 エラー：
 
 - 種類とプロトコルの組み合わせが 5.1 の表で「―」
-- 名前の形、公開範囲・プロトコルの名前、入力の場所の誤り（Query の body など）、`Authz` と `Anonymous` の併用、`Authz` のリソースのフィールドが入力に無い、入力のフィールドに `authz=` がある
+- 名前の形、公開範囲・プロトコルの名前、入力の場所の誤り（Query の body など）、`Authz` と `Anonymous` の併用、`Authz` のリソースのフィールドが入力に無い、入力のフィールドに `authz=` がある、`Anonymous` の操作に `Feature` がある
 - どこかの公開範囲に出すのに `Authz` も `Anonymous` も無い
 - REST に出す Command の HTTP メソッドが決まらない（5.1）
 - 同じ公開範囲・プロトコルの中で、パス・メソッド名・メッセージ名・フィールド名がぶつかる

@@ -48,6 +48,7 @@ requests=(
   "partner GET /users/usr_1 dev-partner"
   "public GET /users/usr_1 dev-user"
   "partner GET /users?limit=1 dev-partner"
+  "partner GET /users/export dev-partner"
   "internal GET /users dev-internal"
   "public GET /users dev-user"
   "partner GET /users/usr_9 dev-partner"

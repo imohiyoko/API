@@ -117,6 +117,16 @@
 - [x] iam に届かないとき、許可にならず `unavailable` になるテストが通る（`runtime/authorize_test.go`）
 - [x] 権限の無い項目が、REST・gRPC・Invoke のどれでも出ないテストが通る（`runtime/authorize_test.go`。実際の iam は `scripts/e2e-iam.sh`）
 
+## M3.9 契約
+
+**ゴール**：Org の契約（プランとシート）で操作を開け閉めできる（ADR 0013、#19）。
+
+### 完了条件
+
+- [x] 契約の無い Org・シートの無い人・権限の無い人で、違う理由コードになるテストが通る（`runtime/entitlement_test.go`。実際の iam は `scripts/e2e-iam.sh`）
+- [x] 複数の Org に所属する人が、契約のある Org でだけ使えるテストが通る（`runtime/entitlement_test.go`）
+- [x] iam に届かないとき、`stale_if_error` の間だけ前の結果を使うテストが通る（`adapters/iam/entitlements_test.go`）
+
 ## M4 GraphQL
 
 - SDL の生成と実行。フィールドの公開範囲の絞り込み

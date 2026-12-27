@@ -32,7 +32,7 @@ func newServer(t *testing.T) (*runtime.Server, *users.Store) {
 			authz.Allow(memory.Grant{PrincipalID: id, Action: a})
 		}
 	}
-	srv, err := runtime.Build(users.Registry(store), runtime.Config{Authenticator: authn, Authorizer: authz})
+	srv, err := runtime.Build(users.Registry(store), runtime.Config{Authenticator: authn, Authorizer: authz, Entitlements: memory.AllEntitled()})
 	if err != nil {
 		t.Fatal(err)
 	}

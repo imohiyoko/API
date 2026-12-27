@@ -63,6 +63,8 @@ func DefaultAudienceConfig(audience string) AudienceConfig {
 type Config struct {
 	Authenticator port.Authenticator
 	Authorizer    port.Authorizer
+	// Entitlements は契約の判定。define.Feature を付けた操作があるときに要る。
+	Entitlements port.Entitlements
 	// RateLimiter はレートリミットを数える。nil ならプロセス内で数える（NewMemoryRateLimiter）。
 	RateLimiter port.RateLimiter
 	// Audiences は公開範囲ごとの設定の上書き。
@@ -100,6 +102,9 @@ func Build(reg *define.Registry, cfg Config) (*Server, error) {
 	}
 	if cfg.Authenticator == nil || cfg.Authorizer == nil {
 		return nil, errors.New("runtime: Authenticator and Authorizer are required")
+	}
+	if i := slices.IndexFunc(m.Operations, func(o manifest.Operation) bool { return o.Feature != "" }); i >= 0 && cfg.Entitlements == nil {
+		return nil, fmt.Errorf("runtime: %s has a Feature, so Entitlements is required", m.Operations[i].Name)
 	}
 	if cfg.AuditRequired && cfg.Audit == nil {
 		return nil, errors.New("runtime: AuditRequired needs Audit")

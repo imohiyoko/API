@@ -10,6 +10,7 @@
 //	{"operation": "users.get", "audience": "partner",
 //	 "principal": {"type": "service_account", "id": "sva_…", "org_id": "org_…"},  // 匿名なら null。主体が該当すれば
 //	                 // sid・actor（代わりに呼んだサービス）・impersonation・impersonation_request（運営者のなりすまし）も載る
+//	 "limits": {"projects": 10},  // feature のある操作で、契約に数の上限があれば載る
 //	 "input": {"id": "usr_1"}}
 //
 // 本体の応答：成功なら 200 で {"output": …}。失敗なら 4xx・5xx で
@@ -123,7 +124,9 @@ type request struct {
 	Operation string     `json:"operation"`
 	Audience  string     `json:"audience"`
 	Principal *principal `json:"principal"`
-	Input     any        `json:"input"`
+	// Limits は、feature のある操作で、主体の Org の契約の数の上限。
+	Limits map[string]int64 `json:"limits,omitempty"`
+	Input  any              `json:"input"`
 }
 
 type response struct {
@@ -142,7 +145,7 @@ var knownCodes = map[define.Code]bool{
 }
 
 func (o *operation) Call(ctx context.Context, in any) (any, error) {
-	req := request{Operation: o.spec.Name, Audience: define.AudienceFrom(ctx), Input: in}
+	req := request{Operation: o.spec.Name, Audience: define.AudienceFrom(ctx), Limits: define.LimitsFrom(ctx), Input: in}
 	if p, ok := define.PrincipalFrom(ctx); ok {
 		// トークンは本体に渡さない（本体は iam を呼ばない）。
 		req.Principal = &principal{Type: p.Type, ID: p.ID, OrgID: p.OrgID, SID: p.SID,

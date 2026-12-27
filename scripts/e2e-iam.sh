@@ -40,7 +40,7 @@ ephemeral: { driver: memory }
 keystore: { driver: file, path: "$work/keys.json" }
 event_sink: { driver: stdout }
 notifier: { driver: dev }
-features: [service_accounts, resource_indicators, org, token_exchange]
+features: [service_accounts, resource_indicators, org, token_exchange, entitlements]
 YAML
 
 cd "$work"
@@ -115,6 +115,7 @@ internal_read=$(token "$internal_id" "$internal_secret" https://users.internal "
 reader_all=$(token "$reader_id" "$reader_secret" https://users.internal "$all")
 public_read=$(token "$public_id" "$public_secret" https://users.example "users:read")
 partner_read=$(token "$partner_id" "$partner_secret" https://users.partner "users:read")
+partner_list=$(token "$partner_id" "$partner_secret" https://users.partner "users:list")
 no_org_partner=$(token "$internal_id" "$internal_secret" https://users.partner "users:read")
 
 # 利用者の代わりに呼ぶ（Token Exchange。iam の ADR 0099）：利用者は web にログインし、サービス gateway がそのトークンを internal の口向けに替える。
@@ -184,6 +185,16 @@ expect "delete without the role" 403 DELETE "$internal/users/usr_1" "$reader_all
 if grep -q scope_missing "$work/body"; then echo "FAIL: want iam's denial: $(cat "$work/body")"; exit 1; fi
 expect "get on partner from the Org" 200 GET "$partner/users/usr_1" "$partner_read"
 grep -q '"email"' "$work/body" && ! grep -q '"note"' "$work/body" || { echo "FAIL: partner projection: $(cat "$work/body")"; exit 1; }
+# 契約（iam の ADR 0131）：契約の無い Org は not_in_plan、未払いは payment_required。上限は契約の値になる。
+expect "export without a plan" 403 GET "$partner/users/export" "$partner_list"
+grep -q not_in_plan "$work/body" || { echo "FAIL: reason: $(cat "$work/body")"; exit 1; }
+plan=$(adm /v1/admin/entitlement-plans '{"service":"users-api","name":"pro","features":["users-api.export"],"limits":{"users-api.export_rows":0},"org_kinds":["shared"],"seat_mode":"all_members"}' | json '["id"]')
+entitlement=$(adm /v1/admin/entitlements "{\"org_id\":\"$org\",\"plan_id\":\"$plan\",\"source\":\"manual\"}" | json '["id"]')
+expect "export with the plan" 200 GET "$partner/users/export" "$partner_list"
+grep -q '^\[\]$' "$work/body" || { echo "FAIL: the limit of the plan: $(cat "$work/body")"; exit 1; }
+adm "/v1/admin/entitlements/$entitlement:suspend" '{"reason":"unpaid"}' >/dev/null
+expect "export while unpaid" 403 GET "$partner/users/export" "$partner_list"
+grep -q payment_required "$work/body" || { echo "FAIL: reason: $(cat "$work/body")"; exit 1; }
 expect "partner without an Org" 403 GET "$partner/users/usr_1" "$no_org_partner"
 grep -q principal_not_allowed "$work/body" || { echo "FAIL: reason: $(cat "$work/body")"; exit 1; }
 expect "partner token on internal" 401 GET "$internal/users/usr_1" "$partner_read"

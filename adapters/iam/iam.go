@@ -105,11 +105,13 @@ func DelegatedUsersFromEnv(audience string) bool {
 // maxCache はイントロスペクションの結果を持つ件数の上限。超えたら期限切れを捨て、それでも多ければ持たない。
 const maxCache = 10000
 
-// Client は port.Authenticator と port.Authorizer を実装する。
+// Client は port.Authenticator・port.BatchAuthorizer・port.Entitlements を実装する。
 type Client struct {
 	cfg   Config
 	mu    sync.Mutex
 	cache map[[32]byte]cached
+	// entitlements は、契約の判定の前の結果（iam が応えないときに使う）。
+	entitlements map[entitlementKey]entitlementCopy
 }
 
 type cached struct {
@@ -152,7 +154,7 @@ func New(cfg Config) (*Client, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Client{cfg: cfg, cache: map[[32]byte]cached{}}, nil
+	return &Client{cfg: cfg, cache: map[[32]byte]cached{}, entitlements: map[entitlementKey]entitlementCopy{}}, nil
 }
 
 // serviceAccountPrefix は iam のサービスアカウントの ID の接頭辞。
