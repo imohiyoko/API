@@ -38,7 +38,7 @@ type Config struct {
 	Upstream string
 	// Token は本体に Authorization: Bearer で送る秘密。本体はこれでサイドカーからの要求だけを受ける。空なら送らない。
 	Token string
-	// HTTPClient は本体を呼ぶクライアント。nil なら 15 秒で切れるもの。
+	// HTTPClient は本体を呼ぶクライアント。nil なら 15 秒で切れるもの。転送は追わない。
 	HTTPClient *http.Client
 	// MaxResponse は本体の応答の上限（バイト）。0 なら 4 MiB。
 	MaxResponse int64
@@ -52,6 +52,10 @@ func Registry(m *manifest.Manifest, cfg Config) (*define.Registry, error) {
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 15 * time.Second}
 	}
+	// 本体の応答の転送は追わない。307・308 では主体と入力の本文が、設定した本体の外に送られる。
+	hc := *cfg.HTTPClient
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	cfg.HTTPClient = &hc
 	if cfg.MaxResponse == 0 {
 		cfg.MaxResponse = 4 << 20
 	}

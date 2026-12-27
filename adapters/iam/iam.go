@@ -165,9 +165,9 @@ type introspection struct {
 	Aud           audience        `json:"aud"`
 	Cnf           json.RawMessage `json:"cnf"`
 	// Act は行為者（RFC 8693 4.1）、Impersonation は運営者のなりすまし（iam の ADR 0099・0135）。
-	Act                  *actClaim `json:"act"`
-	Impersonation        bool      `json:"impersonation"`
-	ImpersonationRequest string    `json:"impersonation_request"`
+	Act                  json.RawMessage `json:"act"`
+	Impersonation        bool            `json:"impersonation"`
+	ImpersonationRequest string          `json:"impersonation_request"`
 }
 
 // actClaim は act の1段。
@@ -237,7 +237,12 @@ func (r introspection) principal(token string) (p port.Principal, ok bool) {
 		p.Type = port.PrincipalServiceAccount
 		p.SID = ""
 	}
-	actor, ok := r.Act.actor()
+	// act の形の誤りは、応答全体の誤り（iam の障害）ではなく、このトークンを受けない理由にする。
+	var act *actClaim
+	if len(r.Act) > 0 && json.Unmarshal(r.Act, &act) != nil {
+		return port.Principal{}, false
+	}
+	actor, ok := act.actor()
 	// 行為者を読めないトークンや、行為者の無いなりすましは、本人の操作と取り違えるので受けない。
 	if !ok || (r.Impersonation && actor == nil) {
 		return port.Principal{}, false
@@ -361,10 +366,13 @@ func (c *Client) admin(ctx context.Context, path string, body []byte, out any) e
 		req.Header.Set("Authorization", "Bearer "+token)
 		err = c.do(req, out)
 		var se *statusError
-		if retried || c.cfg.AdminTokenSource == nil || !errors.As(err, &se) || se.status != http.StatusUnauthorized {
+		if c.cfg.AdminTokenSource == nil || !errors.As(err, &se) || se.status != http.StatusUnauthorized {
 			return err
 		}
 		c.cfg.AdminTokenSource.Invalidate(token)
+		if retried {
+			return err
+		}
 	}
 }
 

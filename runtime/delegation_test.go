@@ -36,7 +36,8 @@ func TestDelegatedUsers(t *testing.T) {
 		return runtime.Build(define.NewRegistry().Add(get), runtime.Config{Authenticator: authn, Authorizer: authz,
 			Audiences: map[string]runtime.AudienceConfig{define.Internal: ac}})
 	}
-	srv, err := build(withResource(define.Internal, res).WithDelegatedUsers())
+	// Principals を書かなくても、既定の主体（サービスアカウント）は受けたままにする。
+	srv, err := build(runtime.AudienceConfig{Resource: res, DelegatedUsers: true, Disclosure: runtime.DiscloseDetail})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ func TestDelegatedUsers(t *testing.T) {
 		t.Errorf("default: %d %s", r.status, r.raw)
 	}
 	// Resource が無ければ、ほかの API に向けて替えたトークンと見分けられないので組み立てない。
-	if _, err := build(runtime.DefaultAudienceConfig(define.Internal).WithDelegatedUsers()); err == nil {
+	if _, err := build(runtime.AudienceConfig{DelegatedUsers: true}); err == nil {
 		t.Error("without Resource: want an error")
 	}
 }

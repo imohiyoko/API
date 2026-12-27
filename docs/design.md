@@ -174,7 +174,7 @@ API に出すフィールドには `api` タグを付ける。タグの無いフ
 - partner は、提携先を iam の Org として登録し、その Org のサービスアカウントで呼ぶ
 - 公開範囲ごとに別の契約ファイルを作る（`openapi/public.json` には public の操作とフィールドしか載らない）
 - 口ごとに受ける主体の種類を決める（`runtime.AudienceConfig`）。既定は internal・partner がサービスアカウントだけ（partner は Org に属するものだけ）、public がユーザーとサービスアカウント。受けない主体は 403（理由 `principal_not_allowed`）
-- internal の口でユーザーも受けるなら `WithDelegatedUsers`（6.2）。サービスが代わりに呼んだものだけを通す
+- internal の口でユーザーも受けるなら `DelegatedUsers`（6.2）。サービスが代わりに呼んだものだけを通す
 - 入力の誤り（`invalid_argument`）は、直し方が分かるように、どの公開範囲でもメッセージを見せる
 
 ### 4.2 既定は公開しない
@@ -376,7 +376,7 @@ client := &http.Client{Transport: tr}
 
 受ける側では、替えたトークンの主体は元の利用者（ID・Org・`sid`）のままで、`port.Principal.Actor` が呼んだサービス（iam の連携先）になる。認可は利用者の権限で判定する。運営者のなりすましは `Impersonation` が真で、`Actor` が運営者。危ない操作と項目を止めるかはハンドラーが決める。
 
-internal の口は既定でサービスアカウントだけを受ける。`AudienceConfig.WithDelegatedUsers`（環境変数では `IAM_DELEGATED_USERS=internal`）にすると、サービスが代わりに呼んだユーザーも受ける。直接持ち込まれたユーザーのトークンと、なりすましのトークンは 403（`delegation_required`）。`Resource` が要る。
+internal の口は既定でサービスアカウントだけを受ける。`AudienceConfig.DelegatedUsers`（環境変数では `IAM_DELEGATED_USERS=internal`）にすると、サービスが代わりに呼んだユーザーも受ける。直接持ち込まれたユーザーのトークンと、なりすましのトークンは 403（`delegation_required`）。`Resource` が要る。
 
 iam には、替えるサービスの連携先に交換の許可を置く（`PUT /v1/admin/clients/{id}/token-exchange`。`audiences` に相手のリソース、`subject_clients` に利用者がログインする連携先）。
 

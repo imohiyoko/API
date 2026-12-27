@@ -299,6 +299,8 @@ func TestActor(t *testing.T) {
 			out["impersonation"] = true
 		case "empty-actor":
 			out["act"] = map[string]any{}
+		case "bad-actor":
+			out["act"] = "cli_b"
 		case "empty-previous-actor":
 			out["act"] = map[string]any{"sub": "cli_b", "act": map[string]any{}}
 		}
@@ -318,7 +320,7 @@ func TestActor(t *testing.T) {
 	if p, err := c.Authenticate(ctx, "direct"); err != nil || p.Actor != nil {
 		t.Fatalf("direct: %+v %v", p, err)
 	}
-	for _, tok := range []string{"impersonated-no-actor", "empty-actor", "empty-previous-actor"} {
+	for _, tok := range []string{"impersonated-no-actor", "empty-actor", "bad-actor", "empty-previous-actor"} {
 		if _, err := c.Authenticate(ctx, tok); !errors.Is(err, port.ErrUnauthenticated) {
 			t.Errorf("%s: %v", tok, err)
 		}

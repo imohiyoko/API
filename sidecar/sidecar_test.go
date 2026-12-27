@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/imohiyoko/API/adapters/memory"
@@ -247,5 +248,20 @@ func TestUpstreamGetsActor(t *testing.T) {
 	prev, _ := a["actor"].(map[string]any)
 	if p["id"] != "usr_9" || p["sid"] != "ses_1" || a["id"] != "cli_b" || prev["id"] != "cli_a" {
 		t.Fatalf("principal: %+v", p)
+	}
+}
+
+// 本体が別の宛先へ転送しても、主体と入力の本文を送らない。
+func TestUpstreamRedirectIsNotFollowed(t *testing.T) {
+	var leaked atomic.Bool
+	away := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { leaked.Store(true) }))
+	defer away.Close()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, away.URL, http.StatusTemporaryRedirect)
+	}))
+	defer up.Close()
+	status, _, raw := do(t, server(t, up.URL).Handler("public"), "GET", "/users/usr_1", "user", "")
+	if status != 500 || leaked.Load() {
+		t.Fatalf("status %d %s, leaked %v", status, raw, leaked.Load())
 	}
 }
