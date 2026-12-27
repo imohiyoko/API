@@ -96,6 +96,17 @@
 - [x] 直接持ち込まれた利用者のトークンを internal の口で拒むテストが通る（`runtime/delegation_test.go`）
 - [x] 実際の iam で、Token Exchange で替えたトークンの許可・拒否が通る（`scripts/e2e-iam.sh`、CI）
 
+## M3.7 操作ログ
+
+**ゴール**：サービスが何も書かなくても、だれが何をしたかが、iam の監査ログと同じ `sid` で残る（ADR 0011、#16）。
+
+### 完了条件
+
+- [x] iam を起動した E2E で、ログイン → 2つのサービスの操作 → ログアウトのイベントが1つの `sid` で並ぶ（`scripts/e2e-iam.sh`、CI）
+- [x] REST・gRPC・Invoke で同じイベントになるテストが通る（`runtime/audit_test.go`）
+- [x] トークンと、選んでいない入力の値が出ないテストが通る（`runtime/audit_test.go`、`scripts/e2e-iam.sh`）
+- [x] すべてのイベントに主体の Org が付き、違う Org の主体の操作は違う `org_id` になるテストが通る（`runtime/audit_test.go`）
+
 ## M4 GraphQL
 
 - SDL の生成と実行。フィールドの公開範囲の絞り込み

@@ -96,6 +96,13 @@ func Check(m *Manifest) []Diagnostic {
 				add(Error, n, "Authz resource field %q is not an input field", op.Authz.ResourceField)
 			}
 		}
+		if op.Audit != nil {
+			for _, f := range op.Audit.Fields {
+				if !hasField(op.Input, f) {
+					add(Error, n, "Audit field %q is not an input field", f)
+				}
+			}
+		}
 		if op.Input.Type != "object" || op.Output.Type == "" {
 			add(Error, n, "input must be an object and output must have a type")
 		}

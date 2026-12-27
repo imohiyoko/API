@@ -2,7 +2,7 @@
 """scripts/e2e-iam.sh から呼ぶ：利用者を web の連携先にログインさせ、サービスの連携先がそのトークンを Token Exchange で替える。
 
 使い方：e2e_delegation.py <iam の公開 URL> <iam のログ> <web の id> <web の secret> <サービスの id> <サービスの secret> <resource>
-標準出力に「利用者の公開 ID、web のトークン、替えたトークン」を1行で出す。開発用の iam（notifier: dev）でだけ動く。
+標準出力に「利用者の公開 ID、web のトークン、替えたトークン、ログインの系列（sid）、iam のセッションのトークン」を1行で出す。開発用の iam（notifier: dev）でだけ動く。
 """
 import base64
 import hashlib
@@ -72,5 +72,5 @@ kind = "urn:ietf:params:oauth:token-type:access_token"
 out = token(svc_id, svc_secret, {"grant_type": "urn:ietf:params:oauth:grant-type:token-exchange", "subject_token": web["access_token"],
                                  "subject_token_type": kind, "requested_token_type": kind, "resource": resource})
 payload = web["id_token"].split(".")[1]
-sub = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["sub"]
-print(sub, web["access_token"], out["access_token"])
+claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+print(claims["sub"], web["access_token"], out["access_token"], claims["sid"], session["token"])

@@ -6,15 +6,16 @@
 #   - 管理 API 向けの API キーは受けない
 #   - 判定を問い合わせるトークンは client credentials で取る（IAM_ADMIN_CLIENT_ID・IAM_ADMIN_CLIENT_SECRET）
 #   - internal の口は、Token Exchange で替えたユーザーのトークンだけを受け、直接持ち込まれたものを拒む（IAM_DELEGATED_USERS）
-# 使い方：scripts/e2e-iam.sh
+#   - 利用者のログイン → 2つのサービスの操作 → ログアウトが、iam の監査ログと各サービスの操作ログで、1つの sid で並ぶ（ADR 0011）
+# 使い方：scripts/e2e-iam.sh（node が要る）
 #   IAM_SRC に iam のソースのディレクトリを渡せばそれを使う。無ければ IAM_REF（既定は下の固定のコミット）を clone する。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(pwd)
 
-IAM_REF=${IAM_REF:-0e8590dd67d76cef2ca6c318c7e94f1e29b8e71c}
+IAM_REF=${IAM_REF:-f95923a026d28dd0d85602deb0b1b993ffbe4f8d}
 work=$(mktemp -d)
-trap 'kill "${iam_pid:-}" "${api_pid:-}" 2>/dev/null || true; rm -rf "$work"' EXIT
+trap 'kill "${iam_pid:-}" "${api_pid:-}" "${node_pid:-}" "${billing_pid:-}" 2>/dev/null || true; rm -rf "$work"' EXIT
 
 if [ -z "${IAM_SRC:-}" ]; then
   git init -q "$work/iam-src"
@@ -125,23 +126,30 @@ read -r gateway_id gateway_secret < <(oidc_client gateway https://gateway.exampl
 curl -sS --fail-with-body -X PUT -H "Authorization: Bearer $owner" -H 'Content-Type: application/json' "$admin/v1/admin/clients/$gateway_id/token-exchange" \
   -d "{\"audiences\":[\"https://users.internal\"],\"subject_clients\":[\"$web_id\"]}" >/dev/null
 delegation=$(python3 "$root/scripts/e2e_delegation.py" "$public" "$work/iam.log" "$web_id" "$web_secret" "$gateway_id" "$gateway_secret" https://users.internal)
-read -r alice_id alice_web alice_delegated <<<"$delegation"
+read -r alice_id alice_web alice_delegated alice_sid alice_session <<<"$delegation"
 adm /v1/admin/role-bindings "{\"role\":\"$reader\",\"principal_type\":\"user\",\"principal_id\":\"$alice_id\"}" >/dev/null
 
-IAM_PUBLIC_URL=$public IAM_ADMIN_URL=$admin \
+export IAM_PUBLIC_URL=$public IAM_ADMIN_URL=$admin \
   IAM_CLIENT_ID=$client_id IAM_CLIENT_SECRET=$(json '["client_secret"]' <<<"$client") \
-  IAM_ADMIN_CLIENT_ID=$checker_id IAM_ADMIN_CLIENT_SECRET=$checker_secret IAM_DELEGATED_USERS=internal IAM_PERMISSION_CATALOG=users-api IAM_RESOURCE_INTERNAL=https://users.internal IAM_RESOURCE_PARTNER=https://users.partner IAM_RESOURCE_PUBLIC=https://users.example \
-  ./users serve >users.log 2>&1 &
+  IAM_ADMIN_CLIENT_ID=$checker_id IAM_ADMIN_CLIENT_SECRET=$checker_secret IAM_DELEGATED_USERS=internal IAM_PERMISSION_CATALOG=users-api IAM_RESOURCE_INTERNAL=https://users.internal IAM_RESOURCE_PARTNER=https://users.partner IAM_RESOURCE_PUBLIC=https://users.example
+./users serve >users.audit 2>users.log &
 api_pid=$!
+# 2つめのサービス：同じ操作を持つ Node.js の本体を、名前を billing にしたマニフェストのサイドカーで出す。
+sed 's/^name: users$/name: billing/' "$root/examples/users/api/manifest.yaml" >billing.yaml
+export API_SIDECAR_UPSTREAM_TOKEN=e2e-secret
+PORT=3100 node "$root/examples/users-node/server.mjs" >node.log 2>&1 &
+node_pid=$!
+./api -manifest billing.yaml sidecar -audit -upstream http://127.0.0.1:3100 -listen internal=127.0.0.1:8190 >billing.audit 2>billing.log &
+billing_pid=$!
 # HTTP の口は別の goroutine で待ち受けるので、ログではなく3つの口すべてに繋がるまで待つ。
-up() { curl -s -o /dev/null "http://127.0.0.1:8090/users" && curl -s -o /dev/null "http://127.0.0.1:8091/users" && curl -s -o /dev/null "http://127.0.0.1:8092/users"; }
+up() { curl -s -o /dev/null "http://127.0.0.1:8090/users" && curl -s -o /dev/null "http://127.0.0.1:8091/users" && curl -s -o /dev/null "http://127.0.0.1:8092/users" && curl -s -o /dev/null "http://127.0.0.1:8190/users" && curl -s -o /dev/null "http://127.0.0.1:3100/"; }
 ready=
 for _ in $(seq 100); do
   if up; then ready=1; break; fi
   kill -0 "$api_pid" 2>/dev/null || break
   sleep 0.1
 done
-[ -n "$ready" ] || { echo "FAIL: the server did not start"; cat users.log; exit 1; }
+[ -n "$ready" ] || { echo "FAIL: the server did not start"; cat users.log billing.log node.log; exit 1; }
 
 expect() { # name want-status method url token [body]
   local got args=(-s -o "$work/body" -w '%{http_code}' -X "$3" -H "Authorization: Bearer $5" -H 'Content-Type: application/json')
@@ -175,4 +183,20 @@ expect "a service calling for a user" 200 GET "$internal/users/usr_1" "$alice_de
 expect "a service calling for a user without the role" 403 DELETE "$internal/users/usr_1" "$alice_delegated"
 expect "a user's own token on internal" 401 GET "$internal/users/usr_1" "$alice_web"
 expect "delete with users:delete" 200 DELETE "$internal/users/usr_1" "$internal_all"
+
+# ログインからログアウトまでを1つの sid でたどる。利用者が2つのサービスで操作し（同じ traceparent）、ログアウトする。
+trace=0af7651916cd43dd8448eb211c80319c
+adm /v1/admin/role-bindings "{\"role\":\"$editor\",\"principal_type\":\"user\",\"principal_id\":\"$alice_id\"}" >/dev/null
+for url in "$internal" http://127.0.0.1:8190; do
+  curl -sS --fail-with-body -o /dev/null -H "Authorization: Bearer $alice_delegated" -H 'Content-Type: application/json' \
+    -H "Traceparent: 00-$trace-b7ad6b7169203331-01" "$url/users" -d '{"name":"Bob","email":"bob@example.com","note":"e2e-private-note"}'
+done
+curl -sS --fail-with-body -o /dev/null -X POST -H "Cookie: __Host-iam_session=$alice_session" -H "Origin: $public" "$public/v1/logout"
+# iam は監査ログを少し遅れて出力先に出す。
+for _ in $(seq 100); do grep -q "\"session.ended\".*\"sid\":\"$alice_sid\"" iam.log && break; sleep 0.1; done
+python3 "$root/scripts/e2e_audit.py" "$alice_sid" "$alice_id" "$gateway_id" "$trace" iam.log users.audit billing.audit
+for secret in "$alice_web" "$alice_delegated" "$internal_all" "$owner" e2e-private-note bob@example.com; do
+  if grep -qF -- "$secret" users.audit billing.audit; then echo "FAIL: a token or an input value is in the audit log"; exit 1; fi
+done
+echo "ok: no tokens or input values in the audit logs"
 cd "$root"

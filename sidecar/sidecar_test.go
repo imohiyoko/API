@@ -16,11 +16,12 @@ import (
 	"github.com/imohiyoko/API/port"
 	"github.com/imohiyoko/API/runtime"
 	"github.com/imohiyoko/API/sidecar"
+	"github.com/imohiyoko/auditlog"
 )
 
 type upstreamCall struct {
-	auth string
-	body map[string]any
+	auth, trace string
+	body        map[string]any
 }
 
 // upstream は本体を真似る。受けた要求を記録し、users.get には見せないフィールドと余計なフィールドも返す。
@@ -33,7 +34,7 @@ func upstream(t *testing.T) (*httptest.Server, func() []upstreamCall) {
 		var body map[string]any
 		_ = json.Unmarshal(b, &body)
 		mu.Lock()
-		calls = append(calls, upstreamCall{auth: r.Header.Get("Authorization"), body: body})
+		calls = append(calls, upstreamCall{auth: r.Header.Get("Authorization"), trace: r.Header.Get("Traceparent"), body: body})
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		in, _ := body["input"].(map[string]any)
@@ -133,6 +134,9 @@ func TestUpstreamGetsPrincipalAndCannotLeakFields(t *testing.T) {
 	got := calls()[0]
 	if got.auth != "Bearer sidecar-secret" {
 		t.Fatalf("upstream Authorization: %q", got.auth)
+	}
+	if _, ok := auditlog.ParseTraceparent(got.trace); !ok {
+		t.Fatalf("upstream Traceparent: %q", got.trace)
 	}
 	p, _ := got.body["principal"].(map[string]any)
 	if got.body["operation"] != "users.get" || got.body["audience"] != "partner" ||

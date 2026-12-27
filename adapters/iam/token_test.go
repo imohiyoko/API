@@ -15,6 +15,7 @@ import (
 
 	"github.com/imohiyoko/API/adapters/iam"
 	"github.com/imohiyoko/API/port"
+	"github.com/imohiyoko/auditlog"
 )
 
 // tokenServer は client credentials の口を真似る。発行した順に t1, t2, … を返す。handle が偽を返せば、それが応答を書いた。
@@ -125,7 +126,11 @@ func TestTokenSourceSingleFlight(t *testing.T) {
 func TestTransport(t *testing.T) {
 	var n atomic.Int32
 	src := source(t, tokenServer(t, &n, nil).URL, nil)
-	echo := func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprint(w, r.Header.Get("Authorization")) }
+	var seen string // 最後に届いた traceparent
+	echo := func(w http.ResponseWriter, r *http.Request) {
+		seen = r.Header.Get("Traceparent")
+		_, _ = fmt.Fprint(w, r.Header.Get("Authorization"))
+	}
 	other := httptest.NewServer(http.HandlerFunc(echo))
 	defer other.Close()
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +169,21 @@ func TestTransport(t *testing.T) {
 	}
 	if got := get(target.URL+"/x", ""); got != "Bearer t1" {
 		t.Fatalf("target: %q", got)
+	}
+	// trace-id のある ctx なら traceparent も付ける。自分で付けた Authorization と一緒でもよいが、ほかの宛先には付けない。
+	const id = "0af7651916cd43dd8448eb211c80319c"
+	for url, want := range map[string]string{target.URL: id, other.URL: ""} {
+		seen = ""
+		req, _ := http.NewRequestWithContext(auditlog.WithTraceID(context.Background(), id), "GET", url, nil)
+		req.Header.Set("Authorization", "Bearer mine")
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if got, _ := auditlog.ParseTraceparent(seen); got != want || req.Header.Get("Traceparent") != "" {
+			t.Fatalf("%s: traceparent %q, want %q", url, seen, want)
+		}
 	}
 	// 決めた宛先のほかには付けない。
 	if got := get(other.URL, ""); got != "" {

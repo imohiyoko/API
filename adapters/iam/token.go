@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/imohiyoko/API/port"
+	"github.com/imohiyoko/auditlog"
 )
 
 // 呼ぶ側の部品（ADR 0010）：サービスアカウントのトークンの取得（TokenSource）、呼び出しに付ける RoundTripper（Transport）、
@@ -140,6 +141,8 @@ func (s *TokenSource) fetch(ctx context.Context, f *fetch) {
 //
 // 付けるのは、スキームとホスト（ポートを含む）が Target と同じ要求だけ。転送された先や、誤って渡されたほかの宛先には付けない。
 // 要求にもう Authorization があれば（Exchanger で替えたトークンなど）、それをそのまま使う。
+//
+// 要求の ctx に trace-id があれば（ハンドラーの ctx にはある）、traceparent も付ける。両方のサービスの操作ログが同じ trace_id で並ぶ。
 type Transport struct {
 	source *TokenSource
 	target *url.URL
@@ -164,7 +167,14 @@ func NewTransport(source *TokenSource, target string, base http.RoundTripper) (*
 
 // RoundTrip は http.RoundTripper の実装。401 なら、次の要求でトークンを取り直す（この要求は送り直さない）。
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if !sameOrigin(req.URL, t.target) || req.Header.Get("Authorization") != "" {
+	if !sameOrigin(req.URL, t.target) {
+		return t.base.RoundTrip(req)
+	}
+	if tp := auditlog.Traceparent(req.Context()); tp != "" && req.Header.Get(auditlog.TraceparentHeader) == "" {
+		req = req.Clone(req.Context()) // RoundTripper は渡された要求を変えてはならない
+		req.Header.Set(auditlog.TraceparentHeader, tp)
+	}
+	if req.Header.Get("Authorization") != "" {
 		return t.base.RoundTrip(req)
 	}
 	token, err := t.source.Token(req.Context())

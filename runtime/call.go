@@ -9,6 +9,7 @@ import (
 	"github.com/imohiyoko/API/define"
 	"github.com/imohiyoko/API/manifest"
 	"github.com/imohiyoko/API/port"
+	"github.com/imohiyoko/auditlog"
 )
 
 // opCall は、プロトコルによらない1回の呼び出しの流れ（認証 → 主体の確認 → レートリミット → 入力 → 認可 → 実行 → 出力の絞り込み）。
@@ -24,9 +25,29 @@ type opCall struct {
 
 // run は呼び出しを行い、公開範囲に見えるフィールドだけの出力（define.Encode の結果）を返す。
 // client は接続元のアドレス（匿名の呼び出しのレートリミットに使う）。
+//
+// 結果は、共通の層で操作ログ（Config.Audit）に1件出す。
 func (c *opCall) run(ctx context.Context, token string, hasToken bool, client string, src define.InputSource) (any, error) {
 	ctx = define.WithAudience(ctx, c.aud)
+	if auditlog.TraceID(ctx) == "" {
+		ctx = auditlog.WithTraceID(ctx, auditlog.NewTraceID())
+	}
+	var t auditTrail
+	finished := false
+	defer func() {
+		if !finished { // ハンドラーの panic。応答は口が internal にする。
+			_ = c.record(ctx, &t, &define.Error{Code: define.CodeInternal, Reasons: []string{"panic"}})
+		}
+	}()
+	out, err := c.serve(ctx, &t, token, hasToken, client, src)
+	finished = true
+	if err = c.record(ctx, &t, err); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
 
+func (c *opCall) serve(ctx context.Context, t *auditTrail, token string, hasToken bool, client string, src define.InputSource) (any, error) {
 	// 認証。Anonymous でも、トークンが付いていれば確かめる。
 	var principal *port.Principal
 	if hasToken {
@@ -37,6 +58,7 @@ func (c *opCall) run(ctx context.Context, token string, hasToken bool, client st
 		if err != nil {
 			return nil, c.unavailable("authenticate", err)
 		}
+		t.principal = &p
 		if c.ac.Resource != "" && !slices.Contains(p.Audiences, c.ac.Resource) {
 			// ほかの API・口に向けたトークン（RFC 8707）。RFC 6750 の invalid_token と同じく認証の失敗にする。
 			return nil, &define.Error{Code: define.CodeUnauthenticated, Reasons: []string{"wrong_audience"}}
@@ -57,6 +79,8 @@ func (c *opCall) run(ctx context.Context, token string, hasToken bool, client st
 		// 呼び出し元の ctx の主体（Invoke を呼んだ操作の主体など）を引き継がない。
 		ctx = define.WithoutPrincipal(ctx)
 	}
+	// ハンドラーが自分で出す操作ログにも、同じ主体が付くようにする。
+	ctx = auditlog.WithSubject(ctx, subjectOf(principal))
 
 	// レートリミット（design.md 4.4）。認可の前に数え、超えた呼び出しで iam を呼ばない。
 	if rate, ok := c.spec.RateFor(c.aud); ok {
@@ -74,6 +98,7 @@ func (c *opCall) run(ctx context.Context, token string, hasToken bool, client st
 	if err != nil {
 		return nil, err
 	}
+	t.in, t.decoded = in, true
 
 	// 認可（iam の authz:check）。
 	if a := c.spec.Authz; a != nil {

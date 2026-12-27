@@ -30,6 +30,7 @@ import (
 	"github.com/imohiyoko/API/define"
 	"github.com/imohiyoko/API/manifest"
 	"github.com/imohiyoko/API/port"
+	"github.com/imohiyoko/auditlog"
 )
 
 // Config はサイドカーの設定。
@@ -157,6 +158,9 @@ func (o *operation) Call(ctx context.Context, in any) (any, error) {
 	}
 	hr.Header.Set("Content-Type", "application/json")
 	hr.Header.Set("Accept", "application/json")
+	if tp := auditlog.Traceparent(ctx); tp != "" {
+		hr.Header.Set(auditlog.TraceparentHeader, tp)
+	}
 	if o.cfg.Token != "" {
 		hr.Header.Set("Authorization", "Bearer "+o.cfg.Token)
 	}

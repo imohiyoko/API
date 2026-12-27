@@ -314,6 +314,28 @@ Event を Webhook に出す公開範囲ごとに、次の操作を自動で作�
 - 届かなかった Event は、受け手が `webhooks.deliveries.list` で見つけて `webhooks.deliveries.redeliver` で送り直させるか、いつもの API の一覧で取り直す。配信の記録は既定で30日残す
 - 配信先の保存（`port.WebhookStore`）と待ち行列（`port.DeliveryQueue`）はポートに閉じる。テスト用にインメモリの実装を持つ。複数のプロセスで動かすときは共有の実装を渡す
 
+### 5.4 操作ログ
+
+だれが何をしたかを、共通の層（`runtime`）が呼び出し1回につき1件出す（ADR 0011）。形は [auditlog](https://github.com/imohiyoko/auditlog) で、iam の監査ログと同じ `sid` で並ぶ。
+
+```go
+rec, err := auditlog.New("sales", auditlog.NewWriter(os.Stdout))
+srv, err := runtime.Build(reg, runtime.Config{…, Audit: rec})
+```
+
+| 操作 | 残るもの |
+|---|---|
+| Command | すべて |
+| Query | 失敗だけ。`define.Audit()` を付けると成功も |
+
+- `type` は操作の名前、`service` は `auditlog.New` に渡した名前。主体・Org・`sid`・行為者（`act`）・`trace_id`・対象・理由のコードが載る。`details` は公開範囲（`audience`）・エラーのコード（`code`）・選んだ入力（`input`）
+- 入力の値は、`define.Audit("stage")` で選んだフィールドと、`Authz` の対象の ID だけ。出力・トークン・エラーのメッセージは載せない
+- ハンドラーが自分で出すとき（例：1つの操作で起きた別の出来事）は、ハンドラーの `ctx` で `rec.Record` を呼べば、同じ主体と `trace_id` が付く
+- ほかのサービスを呼ぶときは、ハンドラーの `ctx` を要求に渡す。`adapters/iam.Transport` が `traceparent` を付ける
+- 出せなかったときは `Logger` に残して結果を返す。`AuditRequired` なら `internal`（`audit_failed`）にするが、済んだ変更は取り消さない
+- gRPC のメッセージとして読めない要求は、共通の層に届かないので残らない
+- サイドカーでは `api sidecar -audit`。標準出力に1行ずつの JSON で出し、`service` はマニフェストの名前になる。本体には `traceparent` を渡す
+
 ## 6. 認証と認可（iam）
 
 ライブラリ・サイドカーは、iam に次の2つとして登録する。
