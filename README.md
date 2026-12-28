@@ -7,6 +7,8 @@
 - 設計判断の記録（ADR）: [docs/adr/](docs/adr/README.md)
 - ライセンス: [Apache-2.0](LICENSE)
 
+足りないものや不具合があれば、気軽に Issue や Pull Request をください（[CONTRIBUTING.md](CONTRIBUTING.md)）。脆弱性は公開の場所に書かず、[SECURITY.md](SECURITY.md) の方法で報告してください。
+
 認証・認可は [imohiyoko/iam](https://github.com/imohiyoko/iam) を使う。
 
 ## 使い方
