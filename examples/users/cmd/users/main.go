@@ -4,6 +4,7 @@
 //	go run ./examples/users/cmd/users serve
 //
 // serve は、IAM_PUBLIC_URL などがあれば iam を使い、無ければ開発用のトークン（dev-internal・dev-partner・dev-user）を受ける。
+// 開発用のトークンはだれでも知っているので、そのときはすべての口を 127.0.0.1 だけに出す。
 // IAM_RESOURCE_INTERNAL・IAM_RESOURCE_PARTNER・IAM_RESOURCE_PUBLIC があれば、その口は aud がその URI のトークンだけを受ける
 // （iam に登録したリソース。RFC 8707）。
 package main
@@ -37,6 +38,7 @@ func main() {
 		log.Fatal(err)
 	}
 	cfg := runtime.Config{Audit: rec}
+	host := "" // partner と public の口を出すアドレス。空ならすべて
 	if ic, ok := iam.ConfigFromEnv(); ok {
 		c, err := iam.New(ic)
 		if err != nil {
@@ -55,7 +57,8 @@ func main() {
 			}
 		}
 	} else {
-		log.Print("IAM_PUBLIC_URL is not set: using development tokens")
+		log.Print("IAM_PUBLIC_URL is not set: using development tokens, listening on 127.0.0.1 only")
+		host = "127.0.0.1"
 		cfg.Authenticator, cfg.Authorizer = memory.DevTokens(users.Actions...)
 		cfg.Entitlements = memory.AllEntitled()
 	}
@@ -66,7 +69,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	// 公開範囲ごとに別の listener（design.md 4.1）。internal は社内網だけに出す。
-	addrs := map[string]string{"internal": "127.0.0.1:8090", "partner": ":8091", "public": ":8092"}
+	addrs := map[string]string{"internal": "127.0.0.1:8090", "partner": host + ":8091", "public": host + ":8092"}
 	for aud, addr := range addrs {
 		s := &http.Server{
 			Addr:              addr,
@@ -85,7 +88,7 @@ func main() {
 		go func() { <-ctx.Done(); _ = s.Close() }()
 	}
 	// gRPC の口（design.md 5.2）。gRPC で出す操作がある公開範囲だけ。internal はリフレクションも載る。
-	grpcAddrs := map[string]string{"internal": "127.0.0.1:9090", "partner": ":9091", "public": ":9092"}
+	grpcAddrs := map[string]string{"internal": "127.0.0.1:9090", "partner": host + ":9091", "public": host + ":9092"}
 	for aud, addr := range grpcAddrs {
 		gs, err := grpcx.Server(srv, aud)
 		if err != nil {

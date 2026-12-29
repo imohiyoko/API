@@ -259,3 +259,48 @@ func TestAnonymousAndPanics(t *testing.T) {
 		t.Errorf("panic: %d %s", res.status, res.raw)
 	}
 }
+
+// partner の設定を一部だけ上書きしても、Org の無い主体は受けない。受けるなら AllowNoOrg と書く。
+func TestPartnerOverrideKeepsRequireOrg(t *testing.T) {
+	get := define.Query[struct{}, string]("things.get", define.Authz("things:read"), define.Expose(define.Partner, define.REST)).
+		Handle(func(context.Context, struct{}) (string, error) { return "ok", nil })
+	authn := memory.NewAuthenticator().Add("no-org", port.Principal{Type: port.PrincipalServiceAccount, ID: "sa_1", Audiences: []string{"https://p"}})
+	authz := memory.NewAuthorizer().Allow(memory.Grant{PrincipalID: "sa_1", Action: "things:read"})
+	build := func(ac runtime.AudienceConfig) (*runtime.Server, error) {
+		return runtime.Build(define.NewRegistry().Add(get), runtime.Config{Authenticator: authn, Authorizer: authz,
+			Audiences: map[string]runtime.AudienceConfig{define.Partner: ac}})
+	}
+	for want, ac := range map[int]runtime.AudienceConfig{403: {Resource: "https://p"}, 200: {Resource: "https://p", AllowNoOrg: true}} {
+		srv, err := build(ac)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := call(t, srv.Handler(define.Partner), "GET", "/things", "no-org", ""); r.status != want {
+			t.Errorf("%+v: %d %s, want %d", ac, r.status, r.raw, want)
+		}
+	}
+	if _, err := build(runtime.AudienceConfig{RequireOrg: true, AllowNoOrg: true}); err == nil {
+		t.Error("RequireOrg and AllowNoOrg: want an error")
+	}
+}
+
+// 例の書き出しも、一覧と同じく、見てよいユーザーだけを返す。
+func TestExportFiltersRows(t *testing.T) {
+	store := &users.Store{}
+	authn := memory.NewAuthenticator().Add("internal", port.Principal{Type: port.PrincipalServiceAccount, ID: "sa_int", OrgID: "org_1"}).
+		Add("lister", port.Principal{Type: port.PrincipalServiceAccount, ID: "sa_list", OrgID: "org_1"})
+	authz := memory.NewAuthorizer().Allow(memory.Grant{PrincipalID: "sa_int", Action: "users:create"}).
+		Allow(memory.Grant{PrincipalID: "sa_int", Action: "users:list"}).Allow(memory.Grant{PrincipalID: "sa_int", Action: "users:read"}).
+		Allow(memory.Grant{PrincipalID: "sa_list", Action: "users:list"})
+	srv, err := runtime.Build(users.Registry(store), runtime.Config{Authenticator: authn, Authorizer: authz, Entitlements: memory.AllEntitled()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	create(t, srv)
+	for token, want := range map[string]bool{"internal": true, "lister": false} {
+		r := call(t, srv.Handler("internal"), "GET", "/users/export", token, "")
+		if r.status != 200 || strings.Contains(r.raw, "ada@example.com") != want {
+			t.Errorf("%s: %d %s", token, r.status, r.raw)
+		}
+	}
+}

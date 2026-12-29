@@ -203,7 +203,7 @@ ADR 0013。`define.Feature("export")` を付けた操作は、認可の後に、
 
 - partner は、提携先を iam の Org として登録し、その Org のサービスアカウントで呼ぶ
 - 公開範囲ごとに別の契約ファイルを作る（`openapi/public.json` には public の操作とフィールドしか載らない）
-- 口ごとに受ける主体の種類を決める（`runtime.AudienceConfig`）。既定は internal・partner がサービスアカウントだけ（partner は Org に属するものだけ）、public がユーザーとサービスアカウント。受けない主体は 403（理由 `principal_not_allowed`）
+- 口ごとに受ける主体の種類を決める（`runtime.AudienceConfig`）。既定は internal・partner がサービスアカウントだけ（partner は Org に属するものだけ。一部の項目だけを上書きしても変わらず、外すには `AllowNoOrg` と書く）、public がユーザーとサービスアカウント。受けない主体は 403（理由 `principal_not_allowed`）
 - internal の口でユーザーも受けるなら `DelegatedUsers`（6.2）。サービスが代わりに呼んだものだけを通す
 - 入力の誤り（`invalid_argument`）は、直し方が分かるように、どの公開範囲でもメッセージを見せる
 
