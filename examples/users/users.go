@@ -127,17 +127,23 @@ func Registry(s *Store) *define.Registry {
 	export := define.Query[ExportUsersIn, []User]("users.export",
 		define.Doc("ユーザーをまとめて書き出す"),
 		define.Authz("users:list"),
+		define.Checks("users:read"),
 		define.Feature("export"),
 		define.Expose(define.Internal, define.REST),
 		define.Expose(define.Partner, define.REST),
 	).Handle(func(ctx context.Context, _ ExportUsersIn) ([]User, error) {
 		s.mu.Lock()
-		defer s.mu.Unlock()
-		n := len(s.users)
-		if limit, ok := define.LimitFrom(ctx, "export_rows"); ok && limit < int64(n) {
-			n = int(limit)
+		users := slices.Clone(s.users)
+		s.mu.Unlock()
+		// 一覧と同じく、見てよいユーザーだけを書き出す。
+		users, err := define.Filter(ctx, "users:read", users, func(u User) port.CheckItem { return define.On("user", u.ID) })
+		if err != nil {
+			return nil, err
 		}
-		return slices.Clone(s.users[:n]), nil
+		if limit, ok := define.LimitFrom(ctx, "export_rows"); ok && limit < int64(len(users)) {
+			users = users[:max(limit, 0)]
+		}
+		return users, nil
 	})
 
 	return define.NewRegistry(define.WithName("users")).Add(get, list, create, del, export)

@@ -32,8 +32,10 @@ const (
 type AudienceConfig struct {
 	// Principals はこの口で受ける主体の種類（port.PrincipalUser など）。空なら既定。
 	Principals []string
-	// RequireOrg は、Org に属する主体だけを受けるか（partner の既定）。
+	// RequireOrg は、Org に属する主体だけを受けるか（partner の既定）。partner は、ほかの項目だけを上書きしたときも true のまま。
 	RequireOrg bool
+	// AllowNoOrg は、既定が RequireOrg の公開範囲（partner）で、Org に属さない主体も受けるか。RequireOrg と両方は指定できない。
+	AllowNoOrg bool
 	// Resource は、この口が受けるトークンの対象（RFC 8707 の resource、iam に登録したリソースの URI）。
 	// 空でなければ、Principal.Audiences にこれを含むトークンだけを受ける（ほかの API や口に向けたトークンを拒む）。
 	Resource string
@@ -142,9 +144,15 @@ func Build(reg *define.Registry, cfg Config) (*Server, error) {
 		if !ok {
 			ac = DefaultAudienceConfig(aud)
 		}
+		def := DefaultAudienceConfig(aud)
 		if len(ac.Principals) == 0 {
-			ac.Principals = DefaultAudienceConfig(aud).Principals
+			ac.Principals = def.Principals
 		}
+		if ac.RequireOrg && ac.AllowNoOrg {
+			return nil, fmt.Errorf("runtime: audience %s: RequireOrg and AllowNoOrg cannot both be set", aud)
+		}
+		// 一部の項目だけの上書きで、Org の無い主体を黙って通さない
+		ac.RequireOrg = ac.RequireOrg || (def.RequireOrg && !ac.AllowNoOrg)
 		if ac.DelegatedUsers && ac.Resource == "" {
 			return nil, fmt.Errorf("runtime: audience %s: DelegatedUsers requires Resource", aud)
 		}

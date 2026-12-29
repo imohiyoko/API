@@ -138,6 +138,7 @@ operations:
   doc: ユーザーをまとめて書き出す
   authz:
     action: users:list
+  checks: [users:read]
   feature: export
   expose:
   - audience: internal

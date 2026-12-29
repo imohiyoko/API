@@ -287,6 +287,9 @@
         "action": "users:list"
       },
       "feature": "export",
+      "checks": [
+        "users:read"
+      ],
       "expose": [
         {
           "audience": "internal",
