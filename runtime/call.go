@@ -118,6 +118,9 @@ func (c *opCall) serve(ctx context.Context, t *auditTrail, token string, hasToke
 		}
 		ctx = define.WithLimits(ctx, limits)
 	}
+	if err := c.strongEnough(principal); err != nil {
+		return nil, err
+	}
 	out, err := c.op.Call(define.WithAuthorizer(ctx, handlerAuthorizer{c}, c.spec.Actions()...), in)
 	if err != nil {
 		return nil, err

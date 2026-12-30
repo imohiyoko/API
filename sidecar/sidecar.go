@@ -9,7 +9,7 @@
 //
 //	{"operation": "users.get", "audience": "partner",
 //	 "principal": {"type": "service_account", "id": "sva_…", "org_id": "org_…"},  // 匿名なら null。主体が該当すれば
-//	                 // sid・actor（代わりに呼んだサービス）・impersonation・impersonation_request（運営者のなりすまし）も載る
+//	                 // sid・aal（ログインの強さ）・actor（代わりに呼んだサービス）・impersonation・impersonation_request（運営者のなりすまし）も載る
 //	 "limits": {"projects": 10},  // feature のある操作で、契約に数の上限があれば載る
 //	 "input": {"id": "usr_1"}}
 //
@@ -100,7 +100,9 @@ type principal struct {
 	ID    string `json:"id"`
 	OrgID string `json:"org_id,omitempty"`
 	// SID はログインの系列。本体が自分の監査ログに残し、iam の監査ログとつなぐ。
-	SID                  string `json:"sid,omitempty"`
+	SID string `json:"sid,omitempty"`
+	// AAL はログインの強さ（1〜3）。分からなければ無い。
+	AAL                  int    `json:"aal,omitempty"`
 	Actor                *actor `json:"actor,omitempty"`
 	Impersonation        bool   `json:"impersonation,omitempty"`
 	ImpersonationRequest string `json:"impersonation_request,omitempty"`
@@ -148,7 +150,7 @@ func (o *operation) Call(ctx context.Context, in any) (any, error) {
 	req := request{Operation: o.spec.Name, Audience: define.AudienceFrom(ctx), Limits: define.LimitsFrom(ctx), Input: in}
 	if p, ok := define.PrincipalFrom(ctx); ok {
 		// トークンは本体に渡さない（本体は iam を呼ばない）。
-		req.Principal = &principal{Type: p.Type, ID: p.ID, OrgID: p.OrgID, SID: p.SID,
+		req.Principal = &principal{Type: p.Type, ID: p.ID, OrgID: p.OrgID, SID: p.SID, AAL: p.AAL,
 			Actor: actorOf(p.Actor), Impersonation: p.Impersonation, ImpersonationRequest: p.ImpersonationRequest}
 	}
 	body, err := json.Marshal(req)

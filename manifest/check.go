@@ -105,6 +105,14 @@ func Check(m *Manifest) []Diagnostic {
 				add(Error, n, "an anonymous operation cannot have Feature (there is no org to check)")
 			}
 		}
+		if op.MinAAL != nil {
+			if *op.MinAAL < 1 || *op.MinAAL > 3 {
+				add(Error, n, "MinAAL must be 1, 2 or 3")
+			}
+			if op.Anonymous {
+				add(Error, n, "an anonymous operation cannot have MinAAL (anyone can call it without a token)")
+			}
+		}
 		for _, a := range op.Checks {
 			if a == "" {
 				add(Error, n, "Checks needs action names")

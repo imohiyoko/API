@@ -88,6 +88,13 @@ func Feature(name string) Option {
 	return func(o *manifest.Operation) { o.Feature = name }
 }
 
+// MinAAL は、操作に要るログインの強さ（NIST SP 800-63B の AAL。1〜3。例：MinAAL(2) は多要素かパスキー）。足りないユーザーは
+// insufficient_user_authentication で断り、必要な強さを返す（ADR 0017）。サービスアカウントはログインしないので求めない。
+// 口の全部の操作に求めるなら runtime.AudienceConfig.MinAAL。
+func MinAAL(n int) Option {
+	return func(o *manifest.Operation) { o.MinAAL = &n }
+}
+
 // Anonymous は、認証なしで呼べる操作にする。どの公開範囲に出す操作にも Authz か Anonymous が要る（design.md 4.2）。
 func Anonymous() Option {
 	return func(o *manifest.Operation) { o.Anonymous = true }

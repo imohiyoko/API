@@ -169,6 +169,7 @@ type introspection struct {
 	PrincipalType string          `json:"principal_type"`
 	OrgID         string          `json:"org_id"`
 	SID           string          `json:"sid"`
+	AAL           int             `json:"aal"` // ログインの強さ（iam の ADR 0165）。フィーチャー acr がオフなら無い
 	TokenType     string          `json:"token_type"`
 	Exp           int64           `json:"exp"`
 	Scope         string          `json:"scope"`
@@ -226,7 +227,7 @@ func (r introspection) principal(token string) (p port.Principal, ok bool) {
 	if len(r.Cnf) > 0 && string(r.Cnf) != "null" {
 		return p, false
 	}
-	p = port.Principal{Type: port.PrincipalUser, ID: r.Sub, OrgID: r.OrgID, SID: r.SID, ClientID: r.ClientID, Token: token,
+	p = port.Principal{Type: port.PrincipalUser, ID: r.Sub, OrgID: r.OrgID, SID: r.SID, ClientID: r.ClientID, AAL: r.AAL, Token: token,
 		Audiences: []string(r.Aud), Scopes: strings.Fields(r.Scope)}
 	sa := strings.HasPrefix(r.Sub, serviceAccountPrefix)
 	switch r.PrincipalType {
@@ -245,7 +246,7 @@ func (r introspection) principal(token string) (p port.Principal, ok bool) {
 			return port.Principal{}, false
 		}
 		p.Type = port.PrincipalServiceAccount
-		p.SID = ""
+		p.SID, p.AAL = "", 0
 	}
 	// act の形の誤りは、応答全体の誤り（iam の障害）ではなく、このトークンを受けない理由にする。
 	var act *actClaim

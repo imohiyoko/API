@@ -96,7 +96,7 @@ func DevTokens(actions ...string) (*Authenticator, *Authorizer) {
 	authn := NewAuthenticator().
 		Add("dev-internal", port.Principal{Type: port.PrincipalServiceAccount, ID: "sa_internal"}).
 		Add("dev-partner", port.Principal{Type: port.PrincipalServiceAccount, ID: "sa_partner", OrgID: "org_partner"}).
-		Add("dev-user", port.Principal{Type: port.PrincipalUser, ID: "usr_dev"})
+		Add("dev-user", port.Principal{Type: port.PrincipalUser, ID: "usr_dev", AAL: 3})
 	authz := NewAuthorizer()
 	for _, id := range []string{"sa_internal", "sa_partner", "usr_dev"} {
 		for _, a := range actions {

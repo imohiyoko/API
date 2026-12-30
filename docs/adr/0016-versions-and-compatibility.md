@@ -2,7 +2,7 @@
 
 - 状態: 承認
 - 日付: 2026-12-30
-- 関連: [design.md](../design.md) 3.5・4.1、[0002](0002-go-and-manifest.md)、imohiyoko-go の [VERSIONING.md](https://github.com/imohiyoko/imohiyoko-go/blob/main/VERSIONING.md)
+- 関連: [design.md](../design.md) 3.6・4.1、[0002](0002-go-and-manifest.md)、imohiyoko-go の [VERSIONING.md](https://github.com/imohiyoko/imohiyoko-go/blob/main/VERSIONING.md)
 
 ## 背景
 

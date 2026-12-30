@@ -29,7 +29,7 @@ func fakeIAM(t *testing.T, introspections *atomic.Int32) *httptest.Server {
 		}
 		switch r.PostFormValue("token") {
 		case "good":
-			_ = json.NewEncoder(w).Encode(map[string]any{"active": true, "sub": "usr_1", "org_id": "org_1", "sid": "ses_1", "token_type": "access_token", "exp": time.Now().Add(time.Hour).Unix()})
+			_ = json.NewEncoder(w).Encode(map[string]any{"active": true, "sub": "usr_1", "org_id": "org_1", "sid": "ses_1", "aal": 2, "token_type": "access_token", "exp": time.Now().Add(time.Hour).Unix()})
 		case "sat":
 			_ = json.NewEncoder(w).Encode(map[string]any{"active": true, "sub": "sva_1", "client_id": "sva_1", "token_type": "access_token",
 				"principal_type": "service_account", "org_id": "org_2",
@@ -102,7 +102,7 @@ func TestAuthenticate(t *testing.T) {
 	ctx := context.Background()
 
 	p, err := c.Authenticate(ctx, "good")
-	if err != nil || p.ID != "usr_1" || p.OrgID != "org_1" || p.SID != "ses_1" || p.Type != port.PrincipalUser || p.Token != "good" {
+	if err != nil || p.ID != "usr_1" || p.OrgID != "org_1" || p.SID != "ses_1" || p.AAL != 2 || p.Type != port.PrincipalUser || p.Token != "good" {
 		t.Fatalf("got %+v %v", p, err)
 	}
 	for _, tok := range []string{"bad", "refresh"} {

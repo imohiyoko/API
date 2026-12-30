@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/imohiyoko/API/define"
 	"github.com/imohiyoko/API/manifest"
@@ -87,6 +88,20 @@ func (c *opCall) entitled(ctx context.Context, p port.Principal) (map[string]int
 		return nil, deny(e.Reason)
 	}
 	return e.Limits, nil
+}
+
+// strongEnough は、ユーザーのログインの強さが、操作（define.MinAAL）と口（AudienceConfig.MinAAL）の高い方に足りるかを確かめる。
+// 認可と契約の後に見るのは、強くログインし直しても使えない人に、やり直しを求めないため。強さが分からなければ足りないとする。
+func (c *opCall) strongEnough(p *port.Principal) error {
+	need := c.ac.MinAAL
+	if c.spec.MinAAL != nil {
+		need = max(need, *c.spec.MinAAL)
+	}
+	if p == nil || p.Type != port.PrincipalUser || p.AAL >= need {
+		return nil
+	}
+	return &define.Error{Code: define.CodeInsufficientAuthentication, Reasons: []string{"aal"},
+		StepUp: &port.StepUp{ACRValues: "urn:iam:aal" + strconv.Itoa(need)}}
 }
 
 // withhold は、define.Encode の結果から、denied の権限が要るフィールドを落とす。型はマニフェストの出力から取るので、

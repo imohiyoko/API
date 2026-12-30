@@ -4,6 +4,9 @@
 
 ## 未公開
 
+- 操作に要るログインの強さを `define.MinAAL(2)`（マニフェストの `min_aal`）で、口の全部の操作に求める強さを `runtime.AudienceConfig.MinAAL` で書ける。足りないユーザーには `insufficient_user_authentication`（RFC 9470）を返す。強さは iam の `aal` を使うので、iam のフィーチャー `acr` が要る
+- `port.Principal.AAL` と、サイドカーの本体に渡す主体の `aal`。OpenAPI には `x-min-aal` を書く
+
 ## v0.1.0（2026-12-30）
 
 最初の版。
