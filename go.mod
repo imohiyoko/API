@@ -5,7 +5,7 @@ go 1.26.0
 toolchain go1.27.3
 
 require (
-	github.com/imohiyoko/imohiyoko-go v0.0.0-20261230023824-72f88e522b98
+	github.com/imohiyoko/imohiyoko-go v0.1.0
 	go.yaml.in/yaml/v3 v3.0.4
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261026165753-2ffab32bce7e
 	google.golang.org/grpc v1.85.0
