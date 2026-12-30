@@ -26,6 +26,8 @@ type Principal struct {
 	SID string
 	// ClientID はトークンを受け取った連携先（イントロスペクションの client_id）。呼び出しのまとめに使う。無ければ空。
 	ClientID string
+	// AAL は、ログインの強さ（NIST SP 800-63B の AAL。1〜3。イントロスペクションの aal）。分からなければ 0。
+	AAL int
 	// Audiences はトークンの対象（イントロスペクションの aud）。公開範囲の Resource と照らす（design.md 6.1）。
 	Audiences []string
 	// Scopes はトークンのスコープ。

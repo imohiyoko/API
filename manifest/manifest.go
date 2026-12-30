@@ -71,6 +71,8 @@ type Operation struct {
 	Anonymous bool   `json:"anonymous,omitempty"`
 	// Feature は、主体の Org の契約に要る機能の名前（ADR 0013）。
 	Feature string `json:"feature,omitempty"`
+	// MinAAL は、ユーザーの主体に要るログインの強さ（AAL。1〜3。ADR 0017）。
+	MinAAL *int `json:"min_aal,omitempty"`
 	// Checks は、ハンドラーが中で判定する権限（define.Can など。Authz と出力のフィールドの権限は書かなくてよい）。
 	Checks []string   `json:"checks,omitempty"`
 	Expose []Exposure `json:"expose,omitempty"`

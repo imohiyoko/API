@@ -154,6 +154,9 @@ func operation(op *manifest.Operation, audience, method string, visible func(str
 	} else {
 		o["security"] = []obj{{"bearer": []string{}}}
 	}
+	if op.MinAAL != nil {
+		o["x-min-aal"] = *op.MinAAL
+	}
 	if manifest.Idempotent(method) {
 		o["x-idempotent"] = true
 	}

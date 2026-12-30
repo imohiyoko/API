@@ -43,7 +43,10 @@ type AudienceConfig struct {
 	// Principal.Actor がある）も受けるか。ユーザーはそれだけに限り、ブラウザなどから直接持ち込まれたトークンと、
 	// 運営者のなりすましのトークンは、Principals に port.PrincipalUser があっても拒む。ほかの API に向けて替えたトークンと見分けるため、Resource が要る。
 	DelegatedUsers bool
-	Disclosure     Disclosure
+	// MinAAL は、この口のすべての操作で、ユーザーに要るログインの強さ（AAL。1〜3）。0 なら求めない。操作の define.MinAAL の方が
+	// 高ければそちらを使う。サービスアカウントと、Anonymous の操作のトークンの無い呼び出しには求めない（ADR 0017）。
+	MinAAL     int
+	Disclosure Disclosure
 	// GRPCReflection は、gRPC の口（runtime/grpcx）にサーバーリフレクションを載せるか（internal の既定）。
 	// 載せると、契約（.proto）を持たない呼び出し元にも、その公開範囲の操作と型が見える。
 	GRPCReflection bool
@@ -153,6 +156,9 @@ func Build(reg *define.Registry, cfg Config) (*Server, error) {
 		}
 		// 一部の項目だけの上書きで、Org の無い主体を黙って通さない
 		ac.RequireOrg = ac.RequireOrg || (def.RequireOrg && !ac.AllowNoOrg)
+		if ac.MinAAL < 0 || ac.MinAAL > 3 {
+			return nil, fmt.Errorf("runtime: audience %s: MinAAL must be 0 to 3", aud)
+		}
 		if ac.DelegatedUsers && ac.Resource == "" {
 			return nil, fmt.Errorf("runtime: audience %s: DelegatedUsers requires Resource", aud)
 		}

@@ -69,7 +69,7 @@ api -manifest api/manifest.yaml sidecar -upstream http://127.0.0.1:3000 \
 ```
 
 - マニフェスト（JSON か YAML）の操作を、ライブラリと同じ `runtime` で動かす。認証・認可・レートリミット・入力の検証・フィールドの絞り込み・エラーの開示・REST と gRPC はライブラリと同じ実装なので、挙動も同じ（`scripts/e2e-sidecar.sh` で、Node.js の本体と Go のライブラリの応答が一致することを確かめる）
-- 本体への要求は操作ごとに `POST {upstream}/{操作の名前}`、本文は `{"operation", "audience", "principal": {"type", "id", "org_id"} か null, "input"}`。主体には、該当すれば `sid`・`actor`（代わりに呼んだサービス）・`impersonation`・`impersonation_request` も載る。`input` は検証済みで、要求を受けた公開範囲に見えるフィールドだけ。トークンは渡さない
+- 本体への要求は操作ごとに `POST {upstream}/{操作の名前}`、本文は `{"operation", "audience", "principal": {"type", "id", "org_id"} か null, "input"}`。主体には、該当すれば `sid`・`aal`（ログインの強さ）・`actor`（代わりに呼んだサービス）・`impersonation`・`impersonation_request` も載る。`input` は検証済みで、要求を受けた公開範囲に見えるフィールドだけ。トークンは渡さない
 - 本体の応答は、成功なら 200 で `{"output": …}`、失敗なら 4xx・5xx で `{"error": {"code", "message", "reasons"}}`（`code` は 3.2 のコード。知らないコード、`unauthenticated`（呼び出し元は認証済みなので、サイドカーと本体の間の設定の誤り）、壊れた応答、200 で `output` が無い応答は `internal`）。本体に届かなければ `unavailable`
 - 本体の出力はマニフェストの出力の型で確かめ、公開範囲に見えるフィールドだけを返す。マニフェストに無いフィールドや見せないフィールドを本体が返しても、呼び出し元には出ない。型が合わない・必須のフィールドが無ければ `internal`
 - 本体は、`API_SIDECAR_UPSTREAM_TOKEN` を `Authorization: Bearer` で受け取り、サイドカーからの要求だけを受ける（本体はループバックで待ち受ける）
@@ -184,7 +184,17 @@ ADR 0013。`define.Feature("export")` を付けた操作は、認可の後に、
 - 数の上限は `define.LimitFrom(ctx, "projects")` で読む（iam の名前から接頭辞を外したもの）。今の数と比べるのはハンドラー。サイドカーの本体には `limits` で渡す
 - iam が応えないとき（接続の失敗・429・5xx）は、iam が返した `stale_if_error` の秒数まで、同じ Org・人・機能の前の結果を使う。無ければ `unavailable`
 
-### 3.5 版と互換性
+### 3.5 ログインの強さ
+
+ADR 0017。`define.MinAAL(2)` を付けた操作は、認可と契約の後に、ユーザーのログインの強さ（NIST SP 800-63B の AAL。1 はパスワードだけなど、2 は多要素かパスキー、3 はハードウェアの鍵）が足りるかを確かめる。
+
+- 口の全部の操作に求めるなら `runtime.AudienceConfig.MinAAL`。操作のものと高い方を使う
+- 足りなければ `insufficient_user_authentication` と、求める `acr_values`（`urn:iam:aal2` など）を返す（6章の7）。画面は同じように送り直せばよい
+- 強さは iam のイントロスペクションの `aal`（`port.Principal.AAL`）。分からなければ（iam のフィーチャー `acr` がオフ、古い iam）足りないとして断る
+- サービスアカウントはログインしないので求めない。使えるサービスは権限で絞る
+- 操作の強さを運用の中で変えたいときは、iam の操作ごとの条件（`requirements`）を使う。どちらも満たしたときだけ通る
+
+### 3.6 版と互換性
 
 ADR 0016。共通の決まりは imohiyoko-go の [VERSIONING.md](https://github.com/imohiyoko/imohiyoko-go/blob/main/VERSIONING.md)、このリポジトリで約束するものは [VERSIONING.md](../VERSIONING.md)。
 
@@ -228,7 +238,7 @@ ADR 0016。共通の決まりは imohiyoko-go の [VERSIONING.md](https://github
 エラー：
 
 - 種類とプロトコルの組み合わせが 5.1 の表で「―」
-- 名前の形、公開範囲・プロトコルの名前、入力の場所の誤り（Query の body など）、`Authz` と `Anonymous` の併用、`Authz` のリソースのフィールドが入力に無い、入力のフィールドに `authz=` がある、`Anonymous` の操作に `Feature` がある
+- 名前の形、公開範囲・プロトコルの名前、入力の場所の誤り（Query の body など）、`Authz` と `Anonymous` の併用、`Authz` のリソースのフィールドが入力に無い、入力のフィールドに `authz=` がある、`Anonymous` の操作に `Feature` か `MinAAL` がある、`MinAAL` が 1〜3 でない
 - どこかの公開範囲に出すのに `Authz` も `Anonymous` も無い
 - REST に出す Command の HTTP メソッドが決まらない（5.1）
 - 同じ公開範囲・プロトコルの中で、パス・メソッド名・メッセージ名・フィールド名がぶつかる
