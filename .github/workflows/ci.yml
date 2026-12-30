@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 2 # 壊れる変更を、1 つ前のコミット（マージ先）と比べて見つける
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           # go.mod は利用者に求める最小の版（1.26）。CI は標準ライブラリの脆弱性の修正が入った最新の安定版で動かす。
@@ -23,6 +24,8 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
+      - name: breaking changes (VERSIONING.md)
+        run: go run github.com/imohiyoko/imohiyoko-go/cmd/breaking -go ./adapters/...,./cli/...,./define/...,./gen/...,./manifest/...,./port/...,./runtime/...,./sidecar/... -openapi examples/users/api/openapi/public.json,examples/users/api/openapi/partner.json
       - name: generated files are up to date
         run: |
           go run ./examples/users/cmd/users gen -out examples/users/api -title Users

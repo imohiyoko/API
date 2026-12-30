@@ -14,7 +14,6 @@
     },
     "schemas": {
       "Error": {
-        "additionalProperties": false,
         "properties": {
           "error": {
             "type": "string"
@@ -29,7 +28,6 @@
             "type": "array"
           },
           "step_up": {
-            "additionalProperties": false,
             "description": "The authentication required to retry (RFC 9470), when error is insufficient_user_authentication.",
             "properties": {
               "acr_values": {
@@ -82,7 +80,6 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": false,
                     "properties": {
                       "email": {
                         "type": "string"
@@ -171,7 +168,6 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
                   "properties": {
                     "email": {
                       "type": "string"
@@ -234,7 +230,6 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": false,
                     "properties": {
                       "email": {
                         "type": "string"
@@ -306,7 +301,6 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
                   "properties": {},
                   "type": "object"
                 }
@@ -358,7 +352,6 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
                   "properties": {
                     "email": {
                       "type": "string"

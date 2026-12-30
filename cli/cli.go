@@ -34,7 +34,7 @@ func Main(reg *define.Registry, args []string) int {
 const usage = `usage:
   check [-strict]                       定義を検査する（エラーがあれば終了コード 1）
   manifest [-o file]                    マニフェストを JSON で書き出す
-  gen [-out dir] [-title t] [-version v] 公開範囲ごとの openapi/<audience>.json・proto/<audience>.proto とマニフェストを書き出す
+  gen [-out dir] [-title t] [-version v] [-server url] 公開範囲ごとの openapi/<audience>.json・proto/<audience>.proto とマニフェストを書き出す
 `
 
 // Run はマニフェストでコマンドを実行し、終了コードを返す。
@@ -79,13 +79,14 @@ func Run(m *manifest.Manifest, args []string, stdout, stderr io.Writer) int {
 		dir := fs.String("out", "api", "出力先のディレクトリ")
 		title := fs.String("title", "API", "OpenAPI の info.title")
 		version := fs.String("version", "0.0.0", "OpenAPI の info.version")
+		server := fs.String("server", "", "REST の口を置く所（OpenAPI の servers の url。例：/api/crm/v1）")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
 		if code := check(m, false, stderr); code != 0 {
 			return code
 		}
-		if err := Generate(m, *dir, openapi.Info{Title: *title, Version: *version}); err != nil {
+		if err := Generate(m, *dir, openapi.Info{Title: *title, Version: *version, Server: *server}); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}

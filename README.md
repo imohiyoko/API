@@ -4,6 +4,7 @@
 
 - 設計: [docs/design.md](docs/design.md)
 - ロードマップ: [docs/roadmap.md](docs/roadmap.md)
+- 版の付け方と、何を壊さないか: [VERSIONING.md](VERSIONING.md)、版ごとの変更: [CHANGELOG.md](CHANGELOG.md)
 - 設計判断の記録（ADR）: [docs/adr/](docs/adr/README.md)
 - ライセンス: [Apache-2.0](LICENSE)
 

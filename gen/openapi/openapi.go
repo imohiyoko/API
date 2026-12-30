@@ -13,6 +13,8 @@ import (
 type Info struct {
 	Title   string
 	Version string
+	// Server は REST の口を置く所（servers の url。例：/api/crm/v1）。空なら書かない。
+	Server string
 }
 
 type obj = map[string]any
@@ -60,17 +62,15 @@ func Generate(m *manifest.Manifest, audience string, info Info) ([]byte, error) 
 			},
 			"schemas": obj{
 				"Error": obj{
-					"type":                 "object",
-					"required":             []string{"error"},
-					"additionalProperties": false,
+					"type":     "object",
+					"required": []string{"error"},
 					"properties": obj{
 						"error":   obj{"type": "string"},
 						"message": obj{"type": "string"},
 						"reasons": obj{"type": "array", "items": obj{"type": "string"}},
 						"step_up": obj{
-							"type":                 "object",
-							"description":          "The authentication required to retry (RFC 9470), when error is insufficient_user_authentication.",
-							"additionalProperties": false,
+							"type":        "object",
+							"description": "The authentication required to retry (RFC 9470), when error is insufficient_user_authentication.",
 							"properties": obj{
 								"acr_values": obj{"type": "string"},
 								"max_age":    obj{"type": "integer"},
@@ -86,6 +86,9 @@ func Generate(m *manifest.Manifest, audience string, info Info) ([]byte, error) 
 				},
 			},
 		},
+	}
+	if info.Server != "" {
+		doc["servers"] = []obj{{"url": info.Server}}
 	}
 	b, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -111,7 +114,7 @@ func operation(op *manifest.Operation, audience, method string, visible func(str
 				"name":     f.Name,
 				"in":       f.In,
 				"required": f.In == "path" || !f.Optional,
-				"schema":   schema(f.Schema, visible),
+				"schema":   schema(f.Schema, visible, true),
 			})
 		case "body":
 			body.Fields = append(body.Fields, f)
@@ -123,14 +126,14 @@ func operation(op *manifest.Operation, audience, method string, visible func(str
 	if len(body.Fields) > 0 {
 		o["requestBody"] = obj{
 			"required": true,
-			"content":  obj{"application/json": obj{"schema": schema(body, visible)}},
+			"content":  obj{"application/json": obj{"schema": schema(body, visible, true)}},
 		}
 	}
 	errRef := obj{"$ref": "#/components/responses/Error"}
 	responses := obj{
 		"200": obj{
 			"description": "OK",
-			"content":     obj{"application/json": obj{"schema": schema(op.Output, visible)}},
+			"content":     obj{"application/json": obj{"schema": schema(op.Output, visible, false)}},
 		},
 		"401": errRef,
 		"403": errRef,
@@ -157,7 +160,9 @@ func operation(op *manifest.Operation, audience, method string, visible func(str
 	return o
 }
 
-func schema(s manifest.Schema, visible func(string) bool) obj {
+// schema は型を JSON Schema にする。closed なら、知らないフィールドを断ると書く。
+// 入力は断るので closed、出力は後からフィールドを足せるように閉じない（ADR 0016）。
+func schema(s manifest.Schema, visible func(string) bool, closed bool) obj {
 	o := obj{"type": s.Type}
 	if s.Format != "" {
 		o["format"] = s.Format
@@ -165,7 +170,7 @@ func schema(s manifest.Schema, visible func(string) bool) obj {
 	switch s.Type {
 	case "array":
 		if s.Items != nil {
-			o["items"] = schema(*s.Items, visible)
+			o["items"] = schema(*s.Items, visible, closed)
 		}
 	case "object":
 		props := obj{}
@@ -174,7 +179,7 @@ func schema(s manifest.Schema, visible func(string) bool) obj {
 			if !visible(f.Min) {
 				continue
 			}
-			fs := schema(f.Schema, visible)
+			fs := schema(f.Schema, visible, closed)
 			if f.Authz != "" {
 				fs["description"] = manifest.WithheldNote
 			}
@@ -184,7 +189,9 @@ func schema(s manifest.Schema, visible func(string) bool) obj {
 			}
 		}
 		o["properties"] = props
-		o["additionalProperties"] = false
+		if closed {
+			o["additionalProperties"] = false
+		}
 		if len(required) > 0 {
 			o["required"] = required
 		}

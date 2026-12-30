@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Version はマニフェストの形式の版。互換性のルールは未決（design.md 7章）。
+// Version はマニフェストの形式の版。上げ方と互換性の決まりは ADR 0016。
 const Version = "api.manifest/v0"
 
 // 既定の公開範囲（design.md 4.1）。
