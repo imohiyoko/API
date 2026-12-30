@@ -134,7 +134,7 @@ type User struct {
 
 - 定義はレジストリに集め、`runtime.Build(registry, config)` が公開範囲ごとの口を作る。`Server.Handler(公開範囲)` が REST の `http.Handler`、`grpcx.Server(srv, 公開範囲)` が gRPC の `*grpc.Server`、`Server.Invoke(ctx, 公開範囲, 操作の名前, トークン, 入力)` がプロセス内の口（2.2）
 - レジストリには API の名前を付けられる（`define.NewRegistry(define.WithName("users"))`、マニフェストの `name`）。gRPC のパッケージ名は「API の名前.公開範囲」（例：`users.internal`）。省略すると `api`
-- 利用者の main から `cli.Main(registry, args)` を呼ぶと、`check`・`manifest`・`gen` が使える。`gen` は `manifest.json` と、公開範囲ごとの `openapi/<公開範囲>.json`（REST）・`proto/<公開範囲>.proto`（gRPC）を書き出す。そのプロトコルで何も出さない公開範囲のファイルは作らず、前に作ったものは消す。`cmd/api` は同じことをマニフェストのファイルから行う
+- 利用者の main から `cli.Main(registry, args)` を呼ぶと、`check`・`manifest`・`gen` が使える。`gen` は `manifest.json` と、公開範囲ごとの `openapi/<公開範囲>.json`（REST）・`proto/<公開範囲>.proto`（gRPC）を書き出す。REST の口を `/api/users/v1` のような場所の下に置くなら、`gen -server` に渡して OpenAPI の `servers` に書く。そのプロトコルで何も出さない公開範囲のファイルは作らず、前に作ったものは消す。`cmd/api` は同じことをマニフェストのファイルから行う
 
 ### 3.1 フィールドのタグ
 
@@ -183,6 +183,14 @@ ADR 0013。`define.Feature("export")` を付けた操作は、認可の後に、
 - 拒否は `permission_denied`。理由は `not_in_plan`・`payment_required`・`no_seat`・`org_required`（主体が Org に属していない）で、本人か管理者が直せるので、どの公開範囲でも見せる（`define.Error.ShowReasons`）
 - 数の上限は `define.LimitFrom(ctx, "projects")` で読む（iam の名前から接頭辞を外したもの）。今の数と比べるのはハンドラー。サイドカーの本体には `limits` で渡す
 - iam が応えないとき（接続の失敗・429・5xx）は、iam が返した `stale_if_error` の秒数まで、同じ Org・人・機能の前の結果を使う。無ければ `unavailable`
+
+### 3.5 版と互換性
+
+ADR 0016。共通の決まりは imohiyoko-go の [VERSIONING.md](https://github.com/imohiyoko/imohiyoko-go/blob/main/VERSIONING.md)、このリポジトリで約束するものは [VERSIONING.md](../VERSIONING.md)。
+
+- 作る側の API の版（`/v1` など）は、口を置く場所か `define.HTTP` のパスに入れる。partner と public の口は、同じ版の中では足すだけにする
+- 生成した OpenAPI を、imohiyoko-go の `cmd/breaking` で変更の前後と比べ、書いていない壊れる変更を CI で止める。internal は比べない
+- `.proto` はまだ比べない。フィールドは最後に足す（5.2）
 
 ## 4. 公開範囲
 
@@ -438,4 +446,3 @@ iam には、替えるサービスの連携先に交換の許可を置く（`PUT
 ## 7. 未決事項
 
 - GraphQL の実装ライブラリ
-- マニフェストの形式の版の付け方と互換性のルール

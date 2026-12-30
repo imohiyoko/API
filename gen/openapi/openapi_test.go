@@ -101,3 +101,42 @@ func keys(m map[string]any) []string {
 	}
 	return out
 }
+
+func TestServer(t *testing.T) {
+	for server, want := range map[string]int{"": 0, "/api/users/v1": 1} {
+		b, err := openapi.Generate(load(t), "public", openapi.Info{Server: server})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Servers []struct{ URL string }
+		}
+		if err := json.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Servers) != want || want == 1 && doc.Servers[0].URL != server {
+			t.Errorf("%q: servers = %+v", server, doc.Servers)
+		}
+	}
+}
+
+// 入力は知らないフィールドを断り、出力は後からフィールドを足せるように閉じない（ADR 0016）。
+func TestOnlyInputsAreClosed(t *testing.T) {
+	for _, aud := range []string{"internal", "partner", "public"} {
+		doc := gen(t, load(t), aud)
+		for path, item := range doc["paths"].(map[string]any) {
+			for method, op := range item.(map[string]any) {
+				if b, _ := json.Marshal(op.(map[string]any)["responses"]); bytes.Contains(b, []byte("additionalProperties")) {
+					t.Errorf("%s: %s %s の応答が閉じている", aud, method, path)
+				}
+				in, ok := op.(map[string]any)["requestBody"]
+				if b, _ := json.Marshal(in); ok && !bytes.Contains(b, []byte(`"additionalProperties":false`)) {
+					t.Errorf("%s: %s %s の入力が閉じていない", aud, method, path)
+				}
+			}
+		}
+		if b, _ := json.Marshal(doc["components"]); bytes.Contains(b, []byte("additionalProperties")) {
+			t.Errorf("%s: 共通の応答が閉じている", aud)
+		}
+	}
+}
