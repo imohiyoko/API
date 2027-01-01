@@ -139,7 +139,7 @@ func TestAuditOutcomes(t *testing.T) {
 		events                          int
 		actor, resource, code, reason   string
 	}{
-		{"query success is quiet", "GET", "/deals/d1", "alice-token", "", 0, "", "", "", ""},
+		{"query success is kept", "GET", "/deals/d1", "alice-token", "", 1, "usr_1", "d1", "", ""},
 		{"define.Audit keeps reads", "GET", "/salaries/d1", "alice-token", "", 1, "usr_1", "d1", "", ""},
 		{"query failure", "GET", "/deals/missing", "alice-token", "", 1, "usr_1", "missing", "not_found", ""},
 		{"panic", "GET", "/deals/panic", "alice-token", "", 1, "usr_1", "panic", "internal", "panic"},
@@ -155,10 +155,11 @@ func TestAuditOutcomes(t *testing.T) {
 			t.Errorf("%s: %d events, want %d", c.name, got, c.events)
 			continue
 		}
-		if c.events == 0 {
-			continue
-		}
 		e := last(t, &m)
+		// 印が付くのは、成功した、define.Audit の無い読み取りだけ
+		if routine := e.Details["routine"] == true; routine != (c.name == "query success is kept") {
+			t.Errorf("%s: routine %v", c.name, routine)
+		}
 		resource := ""
 		if e.Resource != nil {
 			resource = e.Resource.ID
@@ -213,8 +214,8 @@ func TestAuditRequired(t *testing.T) {
 	if r := call(t, srv.Handler("internal"), "PATCH", "/deals/d1", "alice-token", body); r.status != 500 {
 		t.Errorf("required: %+v", r)
 	}
-	if r := call(t, srv.Handler("internal"), "GET", "/deals/d1", "alice-token", ""); r.status != 200 {
-		t.Errorf("an operation that is not audited: %+v", r)
+	if r := call(t, srv.Handler("internal"), "GET", "/deals/d1", "alice-token", ""); r.status != 500 {
+		t.Errorf("required, for a query: %+v", r)
 	}
 }
 

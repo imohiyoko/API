@@ -21,14 +21,15 @@ type auditTrail struct {
 	decoded   bool
 }
 
-// audited は、この結果を操作ログに出すか。Command はすべて、Query は失敗と、define.Audit を付けた操作だけ。
-func (c *opCall) audited(err error) bool {
-	return c.cfg.Audit != nil && (err != nil || c.spec.Kind != manifest.KindQuery || c.spec.Audit != nil)
+// routine は、いつもの読み取り（成功した Query で、define.Audit を付けていないもの）か。操作ログには残し、SIEM に送る所で
+// 減らせるように印を付ける（ADR 0019）。
+func (c *opCall) routine(err error) bool {
+	return err == nil && c.spec.Kind == manifest.KindQuery && c.spec.Audit == nil
 }
 
-// record は呼び出しの結果を操作ログに1件出す。出せなかったときは、Config.AuditRequired なら結果の代わりに internal を返す。
+// record は呼び出しの結果を、成功した読み取りも含めて、操作ログに1件出す。出せなかったときは、Config.AuditRequired なら結果の代わりに internal を返す。
 func (c *opCall) record(ctx context.Context, t *auditTrail, err error) error {
-	if !c.audited(err) {
+	if c.cfg.Audit == nil {
 		return err
 	}
 	e := audit.Event{Type: c.spec.Name, Result: audit.Success, Subject: subjectOf(t.principal), Details: map[string]any{"audience": c.aud}}
@@ -40,6 +41,9 @@ func (c *opCall) record(ctx context.Context, t *auditTrail, err error) error {
 			code, e.Reasons = de.Code, de.Reasons
 		}
 		e.Details["code"] = string(code)
+	}
+	if c.routine(err) {
+		e.Details["routine"] = true
 	}
 	if id := edgeID(ctx); id != "" {
 		e.Details["edge_request_id"] = id

@@ -100,7 +100,8 @@ func Anonymous() Option {
 	return func(o *manifest.Operation) { o.Anonymous = true }
 }
 
-// Audit は、Query の成功も操作ログに残す（給与の閲覧のように、だれが見たかを残したい操作）。Command は書かなくても残る。
+// Audit は、Query の成功を「いつもの読み取り」（details.routine）にしない（給与の閲覧のように、だれが見たかを SIEM でも見たい操作）。
+// 操作ログには、書かなくてもすべての呼び出しが残る。
 // fields は、値も残す入力のフィールドの API 上の名前。書かなければ入力の値は残らない（Authz の対象の ID は残る）。
 // 個人情報と秘密のフィールドを選ばない。
 func Audit(fields ...string) Option {
