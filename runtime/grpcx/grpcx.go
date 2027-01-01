@@ -48,6 +48,10 @@ func Server(srv *runtime.Server, audience string, opts ...grpc.ServerOption) (*g
 	if !ok || !proto.Exposes(m, audience) {
 		return nil, fmt.Errorf("grpcx: %s exposes nothing over gRPC", audience)
 	}
+	if strings.HasSuffix(strings.ToLower(ac.EdgeIDHeader), "-bin") {
+		// gRPC は -bin の metadata を base64 から戻して渡すので、前段のログの値と合わなくなる
+		return nil, fmt.Errorf("grpcx: %s: EdgeIDHeader %s is binary metadata in gRPC", audience, ac.EdgeIDHeader)
+	}
 	file, err := proto.File(m, audience)
 	if err != nil {
 		return nil, fmt.Errorf("grpcx: gRPC for %s: %w", audience, err)

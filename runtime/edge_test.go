@@ -14,6 +14,7 @@ import (
 	"github.com/imohiyoko/API/define"
 	"github.com/imohiyoko/API/port"
 	"github.com/imohiyoko/API/runtime"
+	"github.com/imohiyoko/API/runtime/grpcx"
 	"github.com/imohiyoko/imohiyoko-go/audit"
 )
 
@@ -98,5 +99,16 @@ func TestBuildChecksEdgeIDHeader(t *testing.T) {
 		if _, err := edgeServer(t, &audit.Memory{}, h); err == nil || !strings.Contains(err.Error(), "EdgeIDHeader") {
 			t.Errorf("%q: %v", h, err)
 		}
+	}
+}
+
+// gRPC は -bin の metadata の値を変えるので、gRPC の口では使えない。
+func TestEdgeIDHeaderCannotBeBinaryInGRPC(t *testing.T) {
+	srv, err := edgeServer(t, &audit.Memory{}, "X-Edge-Id-Bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := grpcx.Server(srv, "public"); err == nil || !strings.Contains(err.Error(), "EdgeIDHeader") {
+		t.Errorf("got %v", err)
 	}
 }
