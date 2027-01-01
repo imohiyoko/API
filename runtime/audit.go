@@ -41,6 +41,9 @@ func (c *opCall) record(ctx context.Context, t *auditTrail, err error) error {
 		}
 		e.Details["code"] = string(code)
 	}
+	if id := edgeID(ctx); id != "" {
+		e.Details["edge_request_id"] = id
+	}
 	if t.decoded {
 		c.addInput(&e, t.in)
 	}

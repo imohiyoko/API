@@ -4,6 +4,8 @@
 
 ## 未公開
 
+- 前段（WAF・CDN・ロードバランサー）が付けた要求の ID を、操作ログの `details.edge_request_id` に載せられる。口ごとに `runtime.AudienceConfig.EdgeIDHeader`（サイドカーは `-edge-id-header`）でヘッダーの名前を指定する。既定は今までどおり載せない
+
 ## v0.1.0（2026-12-30）
 
 最初の版。
