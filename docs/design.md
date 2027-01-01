@@ -371,18 +371,41 @@ rec, err := audit.New("sales", audit.NewWriter(os.Stdout))
 srv, err := runtime.Build(reg, runtime.Config{…, Audit: rec})
 ```
 
-| 操作 | 残るもの |
+すべての呼び出しを残し、SIEM に送る量は送る所で減らす（ADR 0019）。減らす目印に、いつもの読み取りには `details.routine: true` が付く。
+
+| 呼び出し | `details.routine` |
 |---|---|
-| Command | すべて |
-| Query | 失敗だけ。`define.Audit()` を付けると成功も |
+| Command、失敗した呼び出し、`define.Audit()` を付けた Query | 無し |
+| そのほかの、成功した Query | `true` |
 
 - `type` は操作の名前、`service` は `audit.New` に渡した名前。主体・Org・`sid`・行為者（`act`）・`trace_id`・対象・理由のコードが載る。`details` は公開範囲（`audience`）・エラーのコード（`code`）・選んだ入力（`input`）
 - 入力の値は、`define.Audit("stage")` で選んだフィールドと、`Authz` の対象の ID だけ。出力・トークン・エラーのメッセージは載せない
 - ハンドラーが自分で出すとき（例：1つの操作で起きた別の出来事）は、ハンドラーの `ctx` で `rec.Record` を呼べば、同じ主体と `trace_id` が付く
 - ほかのサービスを呼ぶときは、ハンドラーの `ctx` を要求に渡す。`adapters/iam.Transport` が `traceparent` を付ける
-- 出せなかったときは `Logger` に残して結果を返す。`AuditRequired` なら `internal`（`audit_failed`）にするが、済んだ変更は取り消さない
+- 出せなかったときは `Logger` に残して結果を返す。`AuditRequired` なら、読み取りも含めて `internal`（`audit_failed`）にするが、済んだ変更は取り消さない
 - gRPC のメッセージとして読めない要求は、共通の層に届かないので残らない
 - サイドカーでは `api sidecar -audit`。標準出力に1行ずつの JSON で出し、`service` はマニフェストの名前になる。本体には `traceparent` を渡す
+
+#### 前段（WAF・CDN・ロードバランサー）のログとの分担
+
+同じ要求を前段とこのライブラリの両方が SIEM に送らないように、担当を分ける（ADR 0018）。前段の製品は問わない。
+
+| 要求 | SIEM に送るもの |
+|---|---|
+| 前段が止めた | 前段のログ（ここには届かない） |
+| 前段が通したが、ルールに当たった | 前段のログのうち当たったルールと ID、それと操作ログ |
+| 前段が普通に通した | 操作ログだけ（`details.routine` の付いたものは送らなくてよい） |
+
+- 前段の全件のログは SIEM に送らず、要るなら安い保管場所に期限を付けて置く。URL・接続元の IP アドレス・応答コードは、操作ログには無いのでここで引く
+- 両方をつなぐ鍵は、前段が付けた要求の ID。口ごとに `AudienceConfig.EdgeIDHeader` でヘッダーの名前を決めると、操作ログの `details.edge_request_id` に載る。サイドカーでは `-edge-id-header public=X-Request-Id`
+- 指定するのは、できるだけ前段が必ず上書きするヘッダーにする。前段を通らずに届く口では、呼び出し元が値を偽れる。検索の目印にだけ使い、判断に使わない
+- 値が無い、複数ある、256 バイトを超える、印字できる ASCII でないときは載せない（要求は通す）
+
+| 前段 | ヘッダー | 前段のログの項目 |
+|---|---|---|
+| Cloudflare | `Cf-Ray` | Ray ID（ヘッダーの値には、末尾に `-NRT` のような拠点の印が付くことがある。一意とは限らないので時刻も合わせて引く） |
+| AWS WAF（Application Load Balancer） | `X-Amzn-Trace-Id` | `httpRequest.requestId`（トレース ID。呼び出し元が `Root=` を付けて送ると、ロードバランサーはそれを残して `Self=` を足すので、`Root=` は偽れる。時刻も合わせて引く） |
+| 自分で ID を作るプロキシ | `X-Request-Id` など | プロキシのログに出す同じ ID |
 
 ## 6. 認証と認可（iam）
 

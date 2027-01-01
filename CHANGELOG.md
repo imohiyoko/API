@@ -4,6 +4,12 @@
 
 ## 未公開
 
+- 前段（WAF・CDN・ロードバランサー）が付けた要求の ID を、操作ログの `details.edge_request_id` に載せられる。口ごとに `runtime.AudienceConfig.EdgeIDHeader`（サイドカーは `-edge-id-header`）でヘッダーの名前を指定する。既定は今までどおり載せない
+
+### 壊れる変更
+
+- 操作ログに、成功した Query も残る（これまでは `define.Audit()` を付けたものだけ）。付けていないものには `details.routine: true` が付くので、SIEM に送る所でこれを除けば、送る量は今までと同じになる。出力先の容量を見直すこと。`AuditRequired` なら、操作ログを出せないときに読み取りも `internal` になる
+
 ## v0.1.0（2026-12-30）
 
 最初の版。

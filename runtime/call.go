@@ -190,6 +190,8 @@ type Request struct {
 	Client string
 	// UserAgent は呼び出し元のソフトウェア（呼び出しのまとめで UA の種類に分ける）。無ければ空。
 	UserAgent string
+	// EdgeID は、口の前段（WAF など）が付けた要求の ID。AudienceConfig.EdgeIDHeader のヘッダーの値をすべて渡す（1つでなければ載せない）。
+	EdgeID []string
 	// Fields は入力のフィールド（API 上の名前 → JSON の値）。パス・クエリ・本文には、入力の定義に従って Serve が振り分ける。
 	// 入力の定義に無い名前は、本文の知らないフィールドとして誤りにする。
 	Fields map[string]json.RawMessage
@@ -213,7 +215,7 @@ func (s *Server) Serve(ctx context.Context, audience, operation string, req Requ
 			out, err = nil, c.public(define.Errorf(define.CodeInternal, "handler panicked"))
 		}
 	}()
-	o, e := c.run(ctx, req.Token, req.HasToken, req.Client, req.UserAgent, newFieldsSource(c, req))
+	o, e := c.run(withEdgeID(ctx, req.EdgeID), req.Token, req.HasToken, req.Client, req.UserAgent, newFieldsSource(c, req))
 	if e != nil {
 		return nil, c.public(e)
 	}

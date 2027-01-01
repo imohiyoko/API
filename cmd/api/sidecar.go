@@ -31,6 +31,7 @@ func sidecarMain(m *manifest.Manifest, args []string) int {
 	grpcListen := fs.String("grpc", "", "gRPC の口：-listen と同じ形")
 	dev := fs.Bool("dev", false, "iam の代わりに開発用のトークン（dev-internal・dev-partner・dev-user）を受ける。本番では使わない")
 	auditLog := fs.Bool("audit", false, "操作ログを標準出力に 1 行ずつの JSON で出す（ほかのログは標準エラー）")
+	edgeID := fs.String("edge-id-header", "", "前段（WAF など）が要求の ID を入れるヘッダー：<公開範囲>=<ヘッダー> をカンマでつなぐ（例：public=X-Request-Id）。操作ログに載せる")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -42,6 +43,15 @@ func sidecarMain(m *manifest.Manifest, args []string) int {
 	grpcAddrs, err := parseListen(*grpcListen)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	edgeIDs, err := parseListen(*edgeID)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	if len(edgeIDs) > 0 && !*auditLog {
+		fmt.Fprintln(os.Stderr, "sidecar: -edge-id-header needs -audit")
 		return 2
 	}
 	if len(rest) == 0 && len(grpcAddrs) == 0 {
@@ -96,6 +106,18 @@ func sidecarMain(m *manifest.Manifest, args []string) int {
 	} else {
 		fmt.Fprintln(os.Stderr, "sidecar: set IAM_PUBLIC_URL (and the other IAM_* variables) or give -dev")
 		return 2
+	}
+	for aud, header := range edgeIDs {
+		if m.Rank(aud) < 0 {
+			fmt.Fprintf(os.Stderr, "sidecar: unknown audience %q in -edge-id-header\n", aud)
+			return 2
+		}
+		ac, ok := cfg.Audiences[aud]
+		if !ok {
+			ac = runtime.DefaultAudienceConfig(aud)
+		}
+		ac.EdgeIDHeader = header
+		cfg.Audiences[aud] = ac
 	}
 	srv, err := runtime.Build(reg, cfg)
 	if err != nil {
@@ -166,7 +188,7 @@ func sidecarMain(m *manifest.Manifest, args []string) int {
 	}
 }
 
-// parseListen は「公開範囲=アドレス」のカンマ区切りを読む。
+// parseListen は「公開範囲=値」（アドレスやヘッダーの名前）のカンマ区切りを読む。
 func parseListen(s string) (map[string]string, error) {
 	out := map[string]string{}
 	if s == "" {
@@ -175,7 +197,7 @@ func parseListen(s string) (map[string]string, error) {
 	for _, part := range strings.Split(s, ",") {
 		aud, addr, ok := strings.Cut(strings.TrimSpace(part), "=")
 		if !ok || aud == "" || addr == "" {
-			return nil, fmt.Errorf("sidecar: %q must be <audience>=<address>", part)
+			return nil, fmt.Errorf("sidecar: %q must be <audience>=<value>", part)
 		}
 		if _, dup := out[aud]; dup {
 			return nil, fmt.Errorf("sidecar: %s is given twice", aud)

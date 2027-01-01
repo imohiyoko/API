@@ -79,7 +79,7 @@ type Operation struct {
 	HTTP   *HTTP      `json:"http,omitempty"`
 	// RateLimits は公開範囲ごとのレートリミット。無い公開範囲では数えない。
 	RateLimits []RateLimit `json:"rate_limits,omitempty"`
-	// Audit は操作ログの上書き。無ければ、Command はすべて、Query は失敗だけを残し、入力の値は残さない。
+	// Audit は操作ログの上書き。無くても呼び出しはすべて残るが、成功した Query には details.routine が付き、入力の値は残らない。
 	Audit  *Audit `json:"audit,omitempty"`
 	Input  Schema `json:"input"`
 	Output Schema `json:"output"`

@@ -48,6 +48,10 @@ func Server(srv *runtime.Server, audience string, opts ...grpc.ServerOption) (*g
 	if !ok || !proto.Exposes(m, audience) {
 		return nil, fmt.Errorf("grpcx: %s exposes nothing over gRPC", audience)
 	}
+	if strings.HasSuffix(strings.ToLower(ac.EdgeIDHeader), "-bin") {
+		// gRPC は -bin の metadata を base64 から戻して渡すので、前段のログの値と合わなくなる
+		return nil, fmt.Errorf("grpcx: %s: EdgeIDHeader %s is binary metadata in gRPC", audience, ac.EdgeIDHeader)
+	}
 	file, err := proto.File(m, audience)
 	if err != nil {
 		return nil, fmt.Errorf("grpcx: gRPC for %s: %w", audience, err)
@@ -69,7 +73,7 @@ func Server(srv *runtime.Server, audience string, opts ...grpc.ServerOption) (*g
 		desc := grpc.ServiceDesc{ServiceName: string(sd.FullName()), HandlerType: (*any)(nil), Metadata: file.Path()}
 		for j := 0; j < sd.Methods().Len(); j++ {
 			md := sd.Methods().Get(j)
-			op := &grpcOp{srv: srv, aud: audience, spec: ops[string(sd.FullName())+"/"+string(md.Name())], method: md}
+			op := &grpcOp{srv: srv, aud: audience, spec: ops[string(sd.FullName())+"/"+string(md.Name())], method: md, edgeIDHeader: ac.EdgeIDHeader}
 			desc.Methods = append(desc.Methods, grpc.MethodDesc{MethodName: string(md.Name()), Handler: op.handle})
 		}
 		gs.RegisterService(&desc, struct{}{})
@@ -92,6 +96,8 @@ type grpcOp struct {
 	aud    string
 	spec   *manifest.Operation
 	method protoreflect.MethodDescriptor
+	// edgeIDHeader は runtime.AudienceConfig.EdgeIDHeader。
+	edgeIDHeader string
 }
 
 func (g *grpcOp) handle(srv any, ctx context.Context, dec func(any) error, interceptor grpc.UnaryServerInterceptor) (any, error) {
@@ -117,6 +123,9 @@ func (g *grpcOp) serve(ctx context.Context, req *dynamicpb.Message) (any, error)
 		}
 		if v := md.Get("user-agent"); len(v) > 0 {
 			r.UserAgent = v[0]
+		}
+		if g.edgeIDHeader != "" {
+			r.EdgeID = md.Get(g.edgeIDHeader)
 		}
 	}
 	if p, ok := peer.FromContext(ctx); ok && p.Addr != nil {

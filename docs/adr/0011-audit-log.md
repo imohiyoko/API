@@ -1,6 +1,6 @@
 # 0011. 操作ログは共通の層で1件ずつ出し、形は共通のライブラリに置く
 
-- 状態: 承認
+- 状態: 承認（Query の成功を残さない決定は [0019](0019-audit-every-call.md) で置き換え）
 - 日付: 2026-12-27
 - 関連: [design.md](../design.md) 5.4、[0005](0005-closed-by-default.md)、[0010](0010-service-calls-and-delegation.md)、
   [imohiyoko-go](https://github.com/imohiyoko/imohiyoko-go)、iam の ADR 0136（ログインの系列）

@@ -46,7 +46,11 @@ func (h *restOp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	token, hasToken := Bearer(r.Header.Get("Authorization"))
-	body, err := h.run(WithTraceparent(r.Context(), r.Header.Get(trace.Header)), token, hasToken, ClientHost(r.RemoteAddr), r.UserAgent(), &restSource{r: r, m: h.m, aud: h.aud, needBody: hasBody(h.spec)})
+	ctx := WithTraceparent(r.Context(), r.Header.Get(trace.Header))
+	if h.ac.EdgeIDHeader != "" {
+		ctx = withEdgeID(ctx, r.Header.Values(h.ac.EdgeIDHeader))
+	}
+	body, err := h.run(ctx, token, hasToken, ClientHost(r.RemoteAddr), r.UserAgent(), &restSource{r: r, m: h.m, aud: h.aud, needBody: hasBody(h.spec)})
 	if err != nil {
 		h.writeError(w, err)
 		return

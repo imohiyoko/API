@@ -50,6 +50,10 @@ type AudienceConfig struct {
 	// GRPCReflection は、gRPC の口（runtime/grpcx）にサーバーリフレクションを載せるか（internal の既定）。
 	// 載せると、契約（.proto）を持たない呼び出し元にも、その公開範囲の操作と型が見える。
 	GRPCReflection bool
+	// EdgeIDHeader は、この口の前段（WAF・CDN・ロードバランサー）が要求の ID を入れるヘッダーの名前（例：X-Request-Id、Cf-Ray）。
+	// gRPC では同じ名前の metadata を読む。値は操作ログの details.edge_request_id に載り、前段のログとつなぐ鍵になる（ADR 0018）。
+	// 空なら読まない。前段が上書きしないヘッダーや、前段を通らずに届く口では、呼び出し元が値を偽れる。検索の目印にだけ使う。
+	EdgeIDHeader string
 }
 
 // DefaultAudienceConfig は既定の公開範囲の既定の設定。独自の公開範囲は、すべての主体を受け、コードだけを見せる。
@@ -76,8 +80,8 @@ type Config struct {
 	// Audiences は公開範囲ごとの設定の上書き。
 	Audiences map[string]AudienceConfig
 	Logger    *slog.Logger
-	// Audit は操作ログ（だれが何をしたか）の出力先。どのプロトコルの呼び出しでも、Command はすべて、Query は失敗と define.Audit を
-	// 付けた操作を、1件ずつ出す（ADR 0011）。nil なら出さない。Logger（原因を調べるためのログ）とは別。
+	// Audit は操作ログ（だれが何をしたか）の出力先。どのプロトコルの呼び出しでも、すべてを1件ずつ出す（ADR 0011・0019）。
+	// 成功した Query のうち define.Audit を付けていないものには details.routine が付くので、SIEM に送る所で減らせる。nil なら出さない。Logger（原因を調べるためのログ）とは別。
 	Audit *audit.Recorder
 	// AuditRequired は、操作ログを出せなかった呼び出しを internal で失敗させるか。ハンドラーはもう動いているので、
 	// Command の変更は取り消されない（Query の出力は返らない）。false なら Logger に残して、結果を返す。
@@ -158,6 +162,9 @@ func Build(reg *define.Registry, cfg Config) (*Server, error) {
 		ac.RequireOrg = ac.RequireOrg || (def.RequireOrg && !ac.AllowNoOrg)
 		if ac.MinAAL < 0 || ac.MinAAL > 3 {
 			return nil, fmt.Errorf("runtime: audience %s: MinAAL must be 0 to 3", aud)
+		}
+		if err := checkEdgeIDHeader(ac.EdgeIDHeader); err != nil {
+			return nil, fmt.Errorf("runtime: audience %s: %w", aud, err)
 		}
 		if ac.DelegatedUsers && ac.Resource == "" {
 			return nil, fmt.Errorf("runtime: audience %s: DelegatedUsers requires Resource", aud)
